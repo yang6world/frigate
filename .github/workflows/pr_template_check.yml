@@ -16,7 +16,7 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
-            const maintainers = ['blakeblackshear', 'NickM-27', 'hawkeye217', 'dependabot[bot]', 'weblate'];
+            const maintainers = [context.payload.repository.owner.login, 'dependabot[bot]'];
             const author = context.payload.pull_request.user.login;
 
             if (maintainers.includes(author)) {
@@ -90,17 +90,19 @@ jobs:
             }
 
             const prNumber = context.payload.pull_request.number;
+            const baseSha = context.payload.pull_request.base.sha;
+            const baseUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/blob/${baseSha}`;
             const message = [
               '## PR template validation failed',
               '',
-              'This PR was automatically closed because the description does not follow the [pull request template](https://github.com/blakeblackshear/frigate/blob/dev/.github/pull_request_template.md).',
+              `This PR was automatically closed because the description does not follow the [pull request template](${baseUrl}/.github/pull_request_template.md).`,
               '',
               '**Issues found:**',
               ...errors.map((e) => `- ${e}`),
               '',
               'Please update your PR description to include all required sections from the template, then reopen this PR.',
               '',
-              '> If you used an AI tool to generate this PR, please see our [contributing guidelines](https://github.com/blakeblackshear/frigate/blob/dev/CONTRIBUTING.md) for details.',
+              `> If you used an AI tool to generate this PR, please see our [contributing guidelines](${baseUrl}/CONTRIBUTING.md) for details.`,
             ].join('\n');
 
             await github.rest.issues.createComment({
