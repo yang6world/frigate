@@ -316,6 +316,7 @@ def config(request: Request):
 
     for camera_name, camera in request.app.frigate_config.cameras.items():
         camera_dict = config["cameras"][camera_name]
+        redact_credential(camera_dict.get("camera_events", {}), "password")
 
         # redact onvif credentials
         onvif_dict = camera_dict.get("onvif", {})

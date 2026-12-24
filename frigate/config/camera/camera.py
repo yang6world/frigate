@@ -25,6 +25,7 @@ from ..classification import (
 )
 from .audio import AudioConfig
 from .birdseye import BirdseyeCameraConfig
+from .camera_events import CameraEventsConfig
 from .detect import DetectConfig
 from .ffmpeg import CameraFfmpegConfig, CameraInput
 from .live import CameraLiveConfig
@@ -149,6 +150,11 @@ class CameraConfig(FrigateBaseModel):
     )
 
     # Options without global fallback
+    camera_events: CameraEventsConfig = Field(
+        default_factory=CameraEventsConfig,
+        title="Camera events",
+        description="Choose Frigate detection or alarms reported by this camera.",
+    )
     best_image_timeout: int = Field(
         default=60,
         title="Best image timeout",

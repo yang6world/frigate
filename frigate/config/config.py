@@ -42,6 +42,7 @@ from .base import FrigateBaseModel
 from .camera import CameraConfig, CameraLiveConfig
 from .camera.audio import AudioConfig, AudioFilterConfig
 from .camera.birdseye import BirdseyeConfig
+from .camera.camera_events import configure_camera, validate_broker
 from .camera.detect import DetectConfig
 from .camera.ffmpeg import FfmpegConfig
 from .camera.genai import GenAIConfig, GenAIRoleEnum
@@ -1004,10 +1005,12 @@ class FrigateConfig(FrigateBaseModel):
             verify_required_zones_exist(camera_config)
             verify_profile_overrides_match_base(camera_config)
             verify_autotrack_zones(camera_config)
-            verify_motion_and_detect(camera_config)
             verify_objects_track(camera_config, labelmap_objects)
+            configure_camera(camera_config)
+            verify_motion_and_detect(camera_config)
             verify_lpr_and_face(self, camera_config)
 
+        validate_broker(self)
         # Validate camera profiles reference top-level profile definitions
         for cam_name, cam_config in self.cameras.items():
             for profile_name in cam_config.profiles:

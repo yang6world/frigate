@@ -93,7 +93,11 @@ export function useCameraActivity(
       return;
     }
 
-    if (!camera?.name || updatedEvent.after.camera !== camera.name) {
+    if (
+      !camera?.name ||
+      updatedEvent.after.camera !== camera.name ||
+      ("source" in updatedEvent.after && updatedEvent.after.label === "motion")
+    ) {
       return;
     }
 

@@ -20,6 +20,7 @@ import audio from "./section-configs/audio";
 import audioTranscription from "./section-configs/audio_transcription";
 import auth from "./section-configs/auth";
 import birdseye from "./section-configs/birdseye";
+import cameraEvents from "./section-configs/camera_events";
 import classification from "./section-configs/classification";
 import database from "./section-configs/database";
 import detect from "./section-configs/detect";
@@ -49,6 +50,7 @@ import tls from "./section-configs/tls";
 import ui from "./section-configs/ui";
 
 export const sectionConfigs: Record<string, SectionConfigOverrides> = {
+  camera_events: cameraEvents,
   detect,
   record,
   snapshots,

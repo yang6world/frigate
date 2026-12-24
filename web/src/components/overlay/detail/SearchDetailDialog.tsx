@@ -781,6 +781,7 @@ function ObjectDetailsTab({
     config?.ui.timezone,
   );
 
+  const cameraAlarm = search?.data?.type?.startsWith("camera:");
   const topScore = useMemo(() => {
     if (!search) {
       return 0;
@@ -1360,7 +1361,9 @@ function ObjectDetailsTab({
                     </div>
                   </div>
 
-                  <div className="flex flex-col gap-1.5">
+                  <div
+                    className={cameraAlarm ? "hidden" : "flex flex-col gap-1.5"}
+                  >
                     <div className="text-sm text-primary/40">
                       <div className="flex flex-row items-center gap-1">
                         {t("details.topScore.label")}
@@ -1398,7 +1401,7 @@ function ObjectDetailsTab({
 
               <div className="min-w-0 flex-1">
                 <div className="flex flex-col gap-3">
-                  {snapScore != undefined && (
+                  {!cameraAlarm && snapScore != undefined && (
                     <div className="flex flex-col gap-1.5">
                       <div className="text-sm text-primary/40">
                         <div className="flex flex-row items-center gap-1">

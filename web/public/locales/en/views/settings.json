@@ -1,4 +1,10 @@
 {
+  "cameraEventSource": {
+    "frigate": "Frigate detection",
+    "hikvision": "Hikvision ISAPI",
+    "ezviz": "EZVIZ HCNetSDK",
+    "yi_mqtt": "Yi MQTT"
+  },
   "documentTitle": {
     "default": "Settings - Frigate",
     "authentication": "Authentication Settings - Frigate",
@@ -85,6 +91,7 @@
     "integrationObjectClassification": "Object classification",
     "integrationAudioTranscription": "Audio transcription",
     "cameraDetect": "Object detection",
+    "cameraEvents": "Camera events",
     "cameraFfmpeg": "Streams (FFmpeg)",
     "cameraRecording": "Recording",
     "cameraSnapshots": "Snapshots",

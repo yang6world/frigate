@@ -1,5 +1,66 @@
 {
     "label": "摄像头配置",
+    "camera_events": {
+        "label": "相机事件",
+        "description": "选择由 Frigate 检测，或使用相机主动上报的报警。保存并重启 Frigate 后生效。",
+        "source": {
+            "label": "事件来源",
+            "description": "选择相机上报将停止本机对此摄像头的画面变动分析和目标推理。连接中断时只重连，不切回模型。"
+        },
+        "motion": {
+            "label": "画面变动",
+            "description": "接收相机的普通移动侦测报警。"
+        },
+        "person": {
+            "label": "人体",
+            "description": "接收海康或萤石明确标记为人体的报警。若设备不支持，可关闭此项并选择画面变动。"
+        },
+        "motion_as_person": {
+            "label": "画面变动同时触发人体报警",
+            "description": "适用于不支持人体识别的萤石或小蚁。保留运动状态及事件，另生成一条人体事件。任何画面变化都可能触发人体占用。"
+        },
+        "ezviz_ptz": {
+            "label": "萤石 SDK 云台",
+            "description": "通过 SDK 控制上下左右。使用 Frigate 模型时也可单独启用。"
+        },
+        "ezviz_talk": {
+            "label": "萤石 SDK 双向通话",
+            "description": "通过 SDK 将麦克风声音发到摄像头，收音使用直播流。需要 HTTPS，支持 AAC 和 G.711。"
+        },
+        "ezviz_local": {
+            "label": "萤石本地账号登录",
+            "description": "在密码栏填写设备原始验证码，自动生成 EZ_LOCAL_USER 登录凭据。已有 SDK 用户名和密码时请关闭。"
+        },
+        "host": {
+            "label": "摄像头地址",
+            "description": "填写 IP 地址或主机名，不带协议和端口。"
+        },
+        "port": {
+            "label": "端口",
+            "description": "填 0 自动选择。HTTP 使用 80，HTTPS 使用 443，萤石 SDK 使用 8000。"
+        },
+        "user": { "label": "用户名" },
+        "password": {
+            "label": "密码",
+            "description": "摄像头密码或 Frigate 环境变量引用。"
+        },
+        "https": {
+            "label": "使用 HTTPS",
+            "description": "启用后会验证海康服务器证书。"
+        },
+        "channel": {
+            "label": "ISAPI 通道",
+            "description": "海康视频输入通道号。"
+        },
+        "topic_prefix": {
+            "label": "小蚁 MQTT 主题前缀",
+            "description": "与 Frigate 使用同一 MQTT 服务器，每台相机使用独立前缀，例如 yi12cn/camera。"
+        },
+        "timeout": {
+            "label": "报警超时（秒）",
+            "description": "海康或萤石未发送结束通知时，从最后一次上报开始计时。小蚁仅在离线时使用此宽限时间。"
+        }
+    },
     "name": {
         "label": "摄像头名称",
         "description": "必须填写摄像头名称"

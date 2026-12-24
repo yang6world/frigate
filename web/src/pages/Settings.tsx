@@ -154,6 +154,7 @@ const allSettingsViews = [
   "integrationLpr",
   "integrationObjectClassification",
   "integrationAudioTranscription",
+  "cameraEvents",
   "cameraDetect",
   "cameraFfmpeg",
   "cameraRecording",
@@ -270,6 +271,9 @@ const IntegrationAudioTranscriptionSettingsPage = createSectionPage(
   "global",
 );
 
+const CameraEventsSettingsPage = createSectionPage("camera_events", "camera", {
+  showOverrideIndicator: false,
+});
 const CameraDetectSettingsPage = createSectionPage("detect", "camera");
 const CameraFfmpegSettingsPage = createSectionPage("ffmpeg", "camera");
 const CameraRecordingSettingsPage = createSectionPage("record", "camera");
@@ -336,6 +340,7 @@ const settingsGroups = [
     label: "cameras",
     items: [
       { key: "cameraDetect", component: CameraDetectSettingsPage },
+      { key: "cameraEvents", component: CameraEventsSettingsPage },
       { key: "cameraObjects", component: CameraObjectsSettingsPage },
       { key: "cameraMotion", component: CameraMotionSettingsPage },
       { key: "motionTuner", component: MotionTunerView },
@@ -454,6 +459,7 @@ const settingsGroups = [
 
 const CAMERA_SELECT_BUTTON_PAGES = [
   "debug",
+  "cameraEvents",
   "cameraDetect",
   "cameraFfmpeg",
   "cameraRecording",
@@ -481,6 +487,7 @@ const ALLOWED_VIEWS_FOR_VIEWER = ["uiSettings", "notifications"];
 
 // keys for camera sections
 const CAMERA_SECTION_MAPPING: Record<string, SettingsType> = {
+  camera_events: "cameraEvents",
   detect: "cameraDetect",
   ffmpeg: "cameraFfmpeg",
   record: "cameraRecording",

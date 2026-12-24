@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from frigate.camera import PTZMetrics
 from frigate.camera.activity_manager import AudioActivityManager, CameraActivityManager
+from frigate.camera_events.controls import Controls
 from frigate.comms.base_communicator import Communicator
 from frigate.comms.runtime_state import RuntimeStatePersistence
 from frigate.comms.webpush import WebPushClient
@@ -99,7 +100,14 @@ class Dispatcher:
         }
         self.profile_manager: ProfileManager | None = None
 
+        self.sdk_controls = {
+            name: Controls(camera)
+            for name, camera in config.cameras.items()
+            if camera.enabled_in_config and camera.camera_events.sdk_enabled
+        }
         for comm in self.comms:
+            if hasattr(comm, "sdk_controls"):
+                comm.sdk_controls = self.sdk_controls
             comm.subscribe(self._receive)
 
         self.web_push_client = next(
@@ -519,6 +527,8 @@ class Dispatcher:
                         continue
                     camera.enabled = value
                 elif topic == "detect":
+                    if camera.camera_events.external is True:
+                        continue
                     camera.detect.enabled = value
                     # detection requires motion, mirror the handler coupling
                     if value and not camera.motion.enabled:
@@ -536,6 +546,9 @@ class Dispatcher:
 
     def _on_detect_command(self, camera_name: str, payload: str) -> None:
         """Callback for detect topic."""
+        if self.config.cameras[camera_name].camera_events.external is True:
+            self.publish(f"{camera_name}/detect/state", "OFF", retain=True)
+            return
         detect_settings = self.config.cameras[camera_name].detect
         motion_settings = self.config.cameras[camera_name].motion
 
@@ -595,6 +608,9 @@ class Dispatcher:
 
     def _on_motion_command(self, camera_name: str, payload: str) -> None:
         """Callback for motion topic."""
+        if self.config.cameras[camera_name].camera_events.external is True:
+            self.publish(f"{camera_name}/motion/state", "OFF", retain=True)
+            return
         detect_settings = self.config.cameras[camera_name].detect
         motion_settings = self.config.cameras[camera_name].motion
 
@@ -844,6 +860,11 @@ class Dispatcher:
                 payload.decode("utf-8") if isinstance(payload, bytes) else payload
             ).lower()
 
+            if self.config.cameras[camera_name].camera_events.ezviz_ptz:
+                controls = self.sdk_controls.get(camera_name)
+                if not controls or not controls.ptz(preset):
+                    logger.warning("SDK PTZ unavailable for %s", camera_name)
+                return
             if "preset" in preset:
                 command = OnvifCommandEnum.preset
                 param = preset[preset.index("_") + 1 :]

@@ -106,6 +106,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import axios from "axios";
 import { toast } from "sonner";
+import { useEzvizTalk } from "@/hooks/use-ezviz-talk";
 import { Toaster } from "@/components/ui/sonner";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { useTranslation } from "react-i18next";
@@ -188,8 +189,10 @@ export default function LiveCameraView({
     },
   );
 
-  const { twoWayAudio: supports2WayTalk, audioOutput: supportsAudioOutput } =
+  const { twoWayAudio, audioOutput: supportsAudioOutput } =
     useMemo(() => detectCameraAudioFeatures(cameraMetadata), [cameraMetadata]);
+  const sdkTalk = camera.camera_events?.ezviz_talk === true;
+  const supports2WayTalk = sdkTalk || twoWayAudio;
 
   // camera enabled state
   const { payload: enabledState } = useEnabledState(camera.name);
@@ -347,6 +350,7 @@ export default function LiveCameraView({
 
   const [showStats, setShowStats] = useState(false);
   const [debug, setDebug] = useState(false);
+  useEzvizTalk(camera.name, sdkTalk && mic, cameraEnabled && !debug, setMic);
 
   useSearchEffect("debug", (value: string) => {
     if (value === "true") {
@@ -362,7 +366,7 @@ export default function LiveCameraView({
   });
 
   const preferredLiveMode = useMemo(() => {
-    if (mic) {
+    if (mic && !sdkTalk) {
       return "webrtc";
     }
 
@@ -387,7 +391,7 @@ export default function LiveCameraView({
     }
 
     return "mse";
-  }, [lowBandwidth, mic, webRTC, isRestreamed]);
+  }, [lowBandwidth, mic, webRTC, isRestreamed, sdkTalk]);
 
   useKeyboardListener(["m", "Escape"], (key, modifiers) => {
     if (!modifiers.down) {
@@ -767,7 +771,7 @@ export default function LiveCameraView({
                   playAudio={audio}
                   playInBackground={playInBackground ?? false}
                   showStats={showStats}
-                  micEnabled={mic}
+                  micEnabled={mic && !sdkTalk}
                   iOSCompatFullScreen={isIOS}
                   preferredLiveMode={preferredLiveMode}
                   useWebGL={true}
@@ -806,7 +810,7 @@ export default function LiveCameraView({
           </TransformComponent>
         )}
       </div>
-      {camera.onvif.host != "" && (
+      {(camera.camera_events?.ezviz_ptz || camera.onvif.host != "") && (
         <div className="flex flex-col items-center justify-center">
           <PtzControlPanel
             className={debug && isMobile ? "bottom-auto top-[25%]" : ""}

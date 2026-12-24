@@ -6,6 +6,7 @@
   "lowBandwidthMode": "低带宽模式",
   "twoWayTalk": {
     "enable": "开启实时对话",
+    "sdkError": "萤石对讲连接失败，请检查麦克风权限和设备状态。",
     "disable": "关闭实时通话"
   },
   "cameraAudio": {

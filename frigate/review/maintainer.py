@@ -16,6 +16,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from frigate.camera_events.thumbnail import copy_review_thumbnail
 from frigate.comms.detections_updater import DetectionSubscriber, DetectionTypeEnum
 from frigate.comms.inter_process import InterProcessRequestor
 from frigate.comms.review_updater import ReviewDataPublisher
@@ -780,6 +781,11 @@ class ReviewSegmentMaintainer(threading.Thread):
                             current_segment.severity = SeverityEnum.detection
                             current_segment.last_alert_time = manual_info["end_time"]
                     elif manual_info["state"] == ManualEventState.start:
+                        previous = (
+                            current_segment.get_data(False)
+                            if manual_info.get("camera_event")
+                            else None
+                        )
                         self.indefinite_events[camera][manual_info["event_id"]] = (
                             manual_info["label"]
                         )
@@ -803,6 +809,14 @@ class ReviewSegmentMaintainer(threading.Thread):
                         # temporarily make it so this event can not end
                         current_segment.last_alert_time = sys.maxsize
                         current_segment.last_detection_time = sys.maxsize
+                        if previous is not None:
+                            self._publish_segment_update(
+                                current_segment,
+                                self.config.cameras[camera],
+                                None,
+                                [],
+                                previous,
+                            )
                     elif manual_info["state"] == ManualEventState.end:
                         event_id = manual_info["event_id"]
 
@@ -865,6 +879,12 @@ class ReviewSegmentMaintainer(threading.Thread):
                             detections,
                         )
                 elif topic == DetectionTypeEnum.api:
+                    if manual_info["state"] == ManualEventState.end:
+                        # Recording or the camera may have been disabled mid-event.
+                        self.indefinite_events[camera].pop(
+                            manual_info["event_id"], None
+                        )
+                        continue
                     severity = self.get_manual_event_severity(
                         camera, manual_info["label"]
                     )
@@ -888,6 +908,13 @@ class ReviewSegmentMaintainer(threading.Thread):
                             # temporarily make it so this event can not end
                             api_segment.last_alert_time = sys.maxsize
                             api_segment.last_detection_time = sys.maxsize
+                            if manual_info.get("camera_event"):
+                                api_segment.has_frame = copy_review_thumbnail(
+                                    camera, manual_info["event_id"], api_segment.frame_path
+                                )
+                                if api_segment.has_frame:
+                                    api_segment.thumb_time = frame_time
+                                self._publish_segment_start(api_segment)
                         elif manual_info["state"] == ManualEventState.complete:
                             api_segment.last_alert_time = manual_info["end_time"]
                             api_segment.last_detection_time = manual_info["end_time"]

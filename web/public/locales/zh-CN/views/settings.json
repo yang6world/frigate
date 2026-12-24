@@ -1,4 +1,10 @@
 {
+  "cameraEventSource": {
+    "frigate": "Frigate 本地检测",
+    "hikvision": "海康威视 ISAPI",
+    "ezviz": "萤石 HCNetSDK",
+    "yi_mqtt": "小蚁 MQTT"
+  },
   "documentTitle": {
     "default": "设置 - Frigate",
     "authentication": "身份验证设置 - Frigate",
@@ -70,6 +76,7 @@
     "integrationObjectClassification": "目标分类",
     "integrationAudioTranscription": "音频转录",
     "cameraDetect": "目标检测",
+    "cameraEvents": "相机事件",
     "cameraFfmpeg": "视频流（FFmpeg）",
     "cameraRecording": "录制",
     "cameraSnapshots": "快照",

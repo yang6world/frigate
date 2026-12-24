@@ -290,13 +290,14 @@ def process_frames(
             continue
 
         # look for motion if enabled
-        motion_boxes = motion_detector.detect(frame)
+        camera_reporting = camera_config.camera_events.external
+        motion_boxes = [] if camera_reporting else motion_detector.detect(frame)
 
         regions = []
         consolidated_detections = []
 
         # if detection is disabled
-        if not camera_config.detect.enabled:
+        if camera_reporting or not camera_config.detect.enabled:
             object_tracker.match_and_update(frame_name, frame_time, [])
         else:
             # get stationary object ids

@@ -6,6 +6,7 @@
   "lowBandwidthMode": "Low-bandwidth Mode",
   "twoWayTalk": {
     "enable": "Enable Two Way Talk",
+    "sdkError": "Unable to start EZVIZ talk. Check microphone access and camera availability.",
     "disable": "Disable Two Way Talk"
   },
   "cameraAudio": {

@@ -16,6 +16,7 @@ from ws4py.server.wsgirefserver import (
 from ws4py.server.wsgiutils import WebSocketWSGIApplication
 from ws4py.websocket import WebSocket as WebSocket_
 
+from frigate.camera_events.controls import Controls
 from frigate.comms.base_communicator import Communicator
 from frigate.config import FrigateConfig
 from frigate.const import (
@@ -72,7 +73,7 @@ _WS_VIEWER_TOPICS = frozenset(
 )
 
 # Camera-scoped command topics a camera-authorized (non-admin) user may send.
-_WS_CAMERA_COMMAND_TOPICS = frozenset({"ptz"})
+_WS_CAMERA_COMMAND_TOPICS = frozenset({"ptz", "ezviz_talk"})
 
 
 def _check_ws_authorization(
@@ -462,6 +463,7 @@ class WebSocketClient(Communicator):
 
     def __init__(self, config: FrigateConfig) -> None:
         self.config = config
+        self.sdk_controls: dict[str, Controls] = {}
         self.websocket_server: WSGIServer | None = None
 
     def subscribe(self, receiver: Callable) -> None:
@@ -476,8 +478,19 @@ class WebSocketClient(Communicator):
             role_separator = self.config.proxy.separator or ","
             roles_config = self.config.auth.roles
             camera_names = set(self.config.cameras.keys())
+            controls = self.sdk_controls
+            talk: Controls | None = None
+
+            def closed(self, code, reason=None):
+                if self.talk is not None:
+                    self.talk.stop(self)
+                super().closed(code, reason)
 
             def received_message(self, message: WebSocket.received_message) -> None:  # type: ignore[name-defined]
+                if message.is_binary:
+                    if self.talk is not None:
+                        self.talk.audio(self, message.data)
+                    return
                 try:
                     json_message = json.loads(message.data.decode("utf-8"))
                     json_message = {
@@ -491,6 +504,8 @@ class WebSocketClient(Communicator):
                     return
 
                 topic = json_message["topic"]
+                if not isinstance(topic, str):
+                    return
 
                 # Authorization check (skip when environ is None — direct internal connection)
                 role_header = (
@@ -503,11 +518,27 @@ class WebSocketClient(Communicator):
                     self.roles_config,
                     self.camera_names,
                 ):
+                    if topic.endswith("/ezviz_talk"):
+                        self.close(1008, "Talk unavailable")
                     logger.warning(
                         "Blocked unauthorized WebSocket message: topic=%s, role=%s",
                         topic,
                         role_header,
                     )
+                    return
+
+                if topic.endswith("/ezviz_talk"):
+                    camera = topic.removesuffix("/ezviz_talk")
+                    controls = self.controls.get(camera)
+                    if (
+                        not role_header
+                        or self.talk
+                        or not controls
+                        or not controls.start(self)
+                    ):
+                        self.close(1008, "Talk unavailable")
+                    else:
+                        self.talk = controls
                     return
 
                 logger.debug(f"Publishing mqtt message from websockets at {topic}.")
@@ -573,7 +604,10 @@ class WebSocketClient(Communicator):
             websockets = list(manager.websockets.values())
 
         for ws in websockets:
-            if getattr(ws, "terminated", False):
+            if (
+                getattr(ws, "terminated", False)
+                or getattr(ws, "talk", None) is not None
+            ):
                 continue
             message = _materialize_for_ws(
                 ws, topic, ws_message, scope, parsed_payload, self.config

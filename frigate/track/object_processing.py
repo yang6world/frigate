@@ -15,6 +15,7 @@ import numpy as np
 from peewee import SQL, DoesNotExist
 
 from frigate.camera.state import CameraState
+from frigate.camera_events.runtime import CameraEvents
 from frigate.comms.detections_updater import DetectionPublisher, DetectionTypeEnum
 from frigate.comms.dispatcher import Dispatcher
 from frigate.comms.event_metadata_updater import (
@@ -95,6 +96,7 @@ class TrackedObjectProcessor(threading.Thread):
 
         self.camera_activity: dict[str, dict[str, Any]] = {}
         self.ongoing_manual_events: dict[str, str] = {}
+        self.camera_events = CameraEvents(self)
 
         # {
         #   'zone_name': {
@@ -226,6 +228,8 @@ class TrackedObjectProcessor(threading.Thread):
             return False
 
         def camera_activity(camera: str, activity: dict[str, Any]) -> None:
+            if camera in self.camera_events.cameras:
+                activity = self.camera_events.activity(camera)
             last_activity = self.camera_activity.get(camera)
 
             if not last_activity or activity != last_activity:
@@ -522,7 +526,9 @@ class TrackedObjectProcessor(threading.Thread):
             img, event_id, "license_plate", {}
         )
 
-    def create_manual_event(self, payload: tuple) -> None:
+    def create_manual_event(
+        self, payload: tuple, *, saved_snapshot: bool | None = None
+    ) -> None:
         (
             frame_time,
             camera_name,
@@ -537,10 +543,11 @@ class TrackedObjectProcessor(threading.Thread):
             pre_capture,
         ) = payload
 
-        # save the snapshot image
-        self.camera_states[camera_name].save_manual_event_image(
-            None, event_id, label, draw
-        )
+        if saved_snapshot is None:
+            self.camera_states[camera_name].save_manual_event_image(
+                None, event_id, label, draw
+            )
+            saved_snapshot = True
         end_time = frame_time + duration if duration is not None else None
         start_time = (
             frame_time - self.config.cameras[camera_name].record.event_pre_capture
@@ -565,8 +572,8 @@ class TrackedObjectProcessor(threading.Thread):
                     "end_time": end_time,
                     "has_clip": self.config.cameras[camera_name].record.enabled
                     and include_recording,
-                    "has_snapshot": True,
-                    "snapshot_clean": True,
+                    "has_snapshot": saved_snapshot,
+                    "snapshot_clean": saved_snapshot,
                     "snapshot_frame_time": frame_time,
                     "type": source_type,
                     "draw": draw,
@@ -574,7 +581,7 @@ class TrackedObjectProcessor(threading.Thread):
             )
         )
 
-        if source_type == "api":
+        if source_type == "api" or source_type.startswith("camera:"):
             self.ongoing_manual_events[event_id] = camera_name
             self.detection_publisher.publish(
                 (
@@ -587,6 +594,7 @@ class TrackedObjectProcessor(threading.Thread):
                             else ManualEventState.start
                         ),
                         "label": f"{label}: {sub_label}" if sub_label else label,
+                        "camera_event": source_type.startswith("camera:"),
                         "event_id": event_id,
                         "end_time": end_time,
                     },
@@ -695,6 +703,7 @@ class TrackedObjectProcessor(threading.Thread):
                     )
 
     def run(self) -> None:
+        self.camera_events.start()
         while not self.stop_event.is_set():
             # check for config updates
             updated_topics = self.camera_config_subscriber.check_for_updates()
@@ -740,6 +749,8 @@ class TrackedObjectProcessor(threading.Thread):
 
                 if not current_enabled:
                     continue
+
+            self.camera_events.poll()
 
             # check for sub label updates
             while True:
@@ -830,6 +841,7 @@ class TrackedObjectProcessor(threading.Thread):
                 self.camera_states[camera].finished(event_id)
 
         # shut down camera states
+        self.camera_events.stop()
         for state in self.camera_states.values():
             state.shutdown()
 

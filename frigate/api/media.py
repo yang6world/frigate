@@ -164,6 +164,8 @@ def _resolve_snapshot_settings(
 @router.get("/{camera_name}/ptz/info", dependencies=[Depends(require_camera_access)])
 async def camera_ptz_info(request: Request, camera_name: str):
     if camera_name in request.app.frigate_config.cameras:
+        if request.app.frigate_config.cameras[camera_name].camera_events.ezviz_ptz:
+            return JSONResponse(content={"features": ["pt"], "presets": []})
         # Schedule get_camera_info in the OnvifController's event loop
         future = asyncio.run_coroutine_threadsafe(
             request.app.onvif.get_camera_info(camera_name), request.app.onvif.loop
@@ -813,8 +815,13 @@ async def event_snapshot(
     jpg_bytes = None
     frame_time = 0
     try:
-        event = Event.get(Event.id == event_id, Event.end_time != None)
-        event_complete = True
+        event = Event.get(Event.id == event_id)
+        event_complete = event.end_time is not None
+        # Camera reports have a saved full frame even during an active alarm.
+        if not event_complete and not (event.data or {}).get("type", "").startswith(
+            "camera:"
+        ):
+            raise DoesNotExist
         await require_camera_access(event.camera, request=request)
         if not event.has_snapshot:
             return JSONResponse(

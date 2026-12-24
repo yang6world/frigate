@@ -715,6 +715,69 @@
       "description": "Visual effect for the timestamp text (none, solid, shadow)."
     }
   },
+  "camera_events": {
+    "label": "Camera events",
+    "description": "Choose Frigate detection or alarms reported by this camera.",
+    "source": {
+      "label": "Event source",
+      "description": "Camera reporting replaces local motion and object detection after restart."
+    },
+    "motion": {
+      "label": "Motion",
+      "description": "Accept camera motion alarms."
+    },
+    "person": {
+      "label": "Person",
+      "description": "Accept explicit human alarms from Hikvision ISAPI or compatible EZVIZ firmware."
+    },
+    "motion_as_person": {
+      "label": "Also report motion as person",
+      "description": "For EZVIZ or Yi without human detection. Keep the motion event and create a separate person event for any motion. Disable explicit person alarms first."
+    },
+    "ezviz_ptz": {
+      "label": "EZVIZ PTZ",
+      "description": "Control pan and tilt directly through the SDK, including with Frigate detection."
+    },
+    "ezviz_talk": {
+      "label": "EZVIZ two-way talk",
+      "description": "Send live microphone audio to the SDK speaker. Requires HTTPS and AAC or G.711."
+    },
+    "ezviz_local": {
+      "label": "EZVIZ local login",
+      "description": "Use the device verification code in the password field for EZ_LOCAL_USER login. Leave off for direct SDK credentials."
+    },
+    "host": {
+      "label": "Camera host",
+      "description": "Hikvision or EZVIZ IP address or hostname without a port."
+    },
+    "port": {
+      "label": "Port",
+      "description": "Use 0 for automatic selection (HTTP 80, HTTPS 443, SDK 8000)."
+    },
+    "user": {
+      "label": "Username"
+    },
+    "password": {
+      "label": "Password",
+      "description": "Camera password or a Frigate environment variable reference."
+    },
+    "https": {
+      "label": "Use HTTPS",
+      "description": "Verify the Hikvision server certificate."
+    },
+    "channel": {
+      "label": "ISAPI channel",
+      "description": "Hikvision video input channel number."
+    },
+    "topic_prefix": {
+      "label": "Yi MQTT topic prefix",
+      "description": "Unique camera prefix on the Frigate broker, such as yi12cn/camera."
+    },
+    "timeout": {
+      "label": "Alarm timeout",
+      "description": "Seconds after the last Hikvision or EZVIZ report if no end arrives. Also the Yi disconnect grace period."
+    }
+  },
   "best_image_timeout": {
     "label": "Best image timeout",
     "description": "How long to wait for the image with the highest confidence score."

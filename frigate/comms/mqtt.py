@@ -6,6 +6,7 @@ from typing import Any
 import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion
 
+from frigate.camera_events.inputs import BrokerInputs
 from frigate.comms.base_communicator import Communicator
 from frigate.config import FrigateConfig
 
@@ -18,6 +19,7 @@ class MqttClient(Communicator):
     def __init__(self, config: FrigateConfig) -> None:
         self.config = config
         self.mqtt_config = config.mqtt
+        self.camera_inputs = BrokerInputs(config)
         self.connected = False
 
     def subscribe(self, receiver: Callable) -> None:
@@ -89,7 +91,7 @@ class MqttClient(Communicator):
             )
             self.publish(
                 f"{camera_name}/motion/state",
-                "ON",
+                "OFF" if camera.camera_events.external else "ON",
                 retain=True,
             )
             self.publish(
@@ -112,11 +114,12 @@ class MqttClient(Communicator):
                 camera.motion.contour_area,
                 retain=True,
             )
-            self.publish(
-                f"{camera_name}/motion",
-                "OFF",
-                retain=False,
-            )
+            if not camera.camera_events.external:
+                self.publish(
+                    f"{camera_name}/motion",
+                    "OFF",
+                    retain=False,
+                )
             self.publish(
                 f"{camera_name}/birdseye/state",
                 "ON" if camera.birdseye.enabled else "OFF",
@@ -228,6 +231,7 @@ class MqttClient(Communicator):
         logger.debug("MQTT connected")
         client.subscribe(f"{self.mqtt_config.topic_prefix}/#", qos=self.config.mqtt.qos)
         self._set_initial_topics()
+        self.camera_inputs.connect(client)
 
     def _on_disconnect(
         self,
@@ -239,6 +243,7 @@ class MqttClient(Communicator):
     ) -> None:
         """Mqtt disconnection callback."""
         self.connected = False
+        self.camera_inputs.disconnect()
         logger.error("MQTT disconnected")
 
     def _start(self) -> None:
@@ -291,7 +296,10 @@ class MqttClient(Communicator):
                 self.on_mqtt_command,
             )
 
-            if self.config.cameras[name].onvif.host:
+            if (
+                self.config.cameras[name].onvif.host
+                or self.config.cameras[name].camera_events.ezviz_ptz
+            ):
                 self.client.message_callback_add(
                     f"{self.mqtt_config.topic_prefix}/{name}/ptz",
                     self.on_mqtt_command,
