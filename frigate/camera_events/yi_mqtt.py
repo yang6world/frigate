@@ -13,6 +13,7 @@ class YiState:
     online: bool = False
     supported: bool = False
     alarm: bool | None = None
+    retained: bool = False
 
     @property
     def motion(self) -> bool | None:

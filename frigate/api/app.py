@@ -32,8 +32,10 @@ from frigate.api.auth import (
     require_role,
 )
 from frigate.api.config_util import (
+    preserve_bindings,
     publish_camera_section_updates,
     swap_runtime_config,
+    undiscovered,
 )
 from frigate.api.defs.query.app_query_parameters import AppTimelineHourlyQueryParameters
 from frigate.api.defs.request.app_body import (
@@ -589,7 +591,9 @@ def _restricted_go2rtc_response(
 
 
 @router.post("/config/save", dependencies=[Depends(require_role(["admin"]))])
-def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
+def config_save(
+    request: Request, save_option: str, body: Any = Body(media_type="text/plain")
+):
     new_config = body.decode()
     if not new_config:
         return JSONResponse(
@@ -606,7 +610,9 @@ def config_save(save_option: str, body: Any = Body(media_type="text/plain")):
         yaml_config.preserve_quotes = True
         full_config = yaml_config.load(StringIO(new_config))
 
-        FrigateConfig.parse_yaml(new_config)
+        parsed = FrigateConfig.parse_yaml(new_config)
+        if error := undiscovered(request.app.detected_frames_processor, parsed):
+            return JSONResponse({"success": False, "message": error}, status_code=400)
 
     except ValidationError as e:
         error_message = []
@@ -819,6 +825,14 @@ def _config_set_in_memory(request: Request, body: AppConfigSetBody) -> JSONRespo
                 )
 
             for section_name, update in sections.items():
+                if section_name == "camera_events":
+                    return JSONResponse(
+                        {
+                            "success": False,
+                            "message": "Camera events require a restart",
+                        },
+                        status_code=400,
+                    )
                 err = apply_section_update(camera_config, section_name, update)
                 if err is not None:
                     return JSONResponse(
@@ -938,6 +952,7 @@ def config_set(request: Request, body: AppConfigSetBody):
                     )
 
                 # apply all updates in a single operation
+                preserve_bindings(updates, old_raw_config)
                 update_yaml_file_bulk(config_file, updates)
 
                 # validate the updated config
@@ -987,6 +1002,12 @@ def config_set(request: Request, body: AppConfigSetBody):
                             }
                         ),
                         status_code=400,
+                    )
+                if error := undiscovered(request.app.detected_frames_processor, config):
+                    with open(config_file, "w") as f:
+                        f.write(old_raw_config)
+                    return JSONResponse(
+                        {"success": False, "message": error}, status_code=400
                     )
                 restricted_response = _restricted_go2rtc_response(
                     old_raw_config, new_raw_config

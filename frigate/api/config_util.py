@@ -61,3 +61,68 @@ def swap_runtime_config(app: FastAPI, config: FrigateConfig) -> None:
         # workers still hold the live toggle values, so correct only the
         # config object here rather than re-broadcasting every override
         app.dispatcher.reapply_runtime_state_to_config()
+
+
+def _camera_event_identity(settings) -> tuple:
+    return (
+        settings.source,
+        settings.host,
+        settings.port,
+        settings.https,
+        settings.channel,
+        settings.topic_prefix,
+        settings.onvif_source,
+    )
+
+
+def preserve_bindings(updates: dict, old_yaml: str) -> None:
+    """Materialize legacy switches on the first Web mode change, including Off."""
+    from ruamel.yaml import YAML
+
+    from frigate.config.camera.camera_events import CameraEventsConfig
+    from frigate.util.builtin import split_config_key_path
+
+    previous = None
+    for path in list(updates):
+        if not path.endswith(".camera_events.mode"):
+            continue
+        parts = split_config_key_path(path)
+        if len(parts) != 4 or parts[0] != "cameras":
+            continue
+        prefix = path.removesuffix("mode")
+        if prefix + "bindings" in updates or prefix + "source" in updates:
+            continue
+        if previous is None:
+            previous = YAML(typ="safe").load(old_yaml) or {}
+        old = previous.get("cameras", {}).get(parts[1], {}).get("camera_events") or {}
+        if (
+            "mode" in old
+            or "bindings" in old
+            or old.get("source", "frigate") == "frigate"
+        ):
+            continue
+        settings = CameraEventsConfig.model_validate(old)
+        updates[prefix + "bindings"] = [item.model_dump() for item in settings.bindings]
+
+
+def undiscovered(processor, config) -> str | None:
+    """Reject new bindings absent from the running device, preserving existing offline settings."""
+    for name, camera in config.cameras.items():
+        settings = camera.camera_events
+        if not settings.bindings:
+            continue
+        current = processor.camera_events.providers.get(name)
+        allowed = set()
+        if current and _camera_event_identity(current) == _camera_event_identity(
+            settings
+        ):
+            known = processor.camera_events.catalog.read(name)
+            allowed.update(known["observed"])
+            allowed.update(known["declared"])
+            previous = {(b.event, b.label) for b in current.bindings}
+        else:
+            previous = set()
+        for b in settings.bindings:
+            if b.event not in allowed and (b.event, b.label) not in previous:
+                return f"Read the active camera's capabilities before mapping events for {name}"
+    return None

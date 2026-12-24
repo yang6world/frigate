@@ -1,9 +1,48 @@
 {
   "cameraEventSource": {
-    "frigate": "Frigate 本地检测",
+    "frigate": "选择相机协议",
     "hikvision": "海康威视 ISAPI",
     "ezviz": "萤石 HCNetSDK",
-    "yi_mqtt": "小蚁 MQTT"
+    "yi_mqtt": "小蚁 MQTT",
+    "onvif": "通用 ONVIF 事件"
+  },
+  "cameraEventMode": {
+    "model": "模型",
+    "camera": "摄像机",
+    "hybrid": "混合",
+    "off": "关闭"
+  },
+  "cameraEventHybrid": {
+    "precision": "高精度",
+    "assist": "辅助"
+  },
+  "cameraDebug": {
+    "title": "原始事件调试",
+    "help": "仅在内存保留最近 50 条脱敏通知，10 分钟后自动清空。关闭窗口后抓取仍会继续，可选择停止并清空。不包含图片和音频。",
+    "start": "开始抓取",
+    "stop": "停止并清空",
+    "clear": "清空",
+    "reload": "刷新",
+    "wait": "等待设备上报事件",
+    "online": "已连接",
+    "offline": "连接断开",
+    "connecting": "连接中",
+    "rejected": "认证失败"
+  },
+  "cameraMapping": {
+    "title": "事件关联",
+    "read": "读取能力",
+    "reading": "正在读取…",
+    "help": "只可关联设备声明或实际收到的事件。同一事件可关联多个标签。例如把 motion 分别关联到 motion 和 person，就会保留运动并触发人体。未关联的事件不直接触发报警。",
+    "remove": "移除",
+    "restart": "首次连接或更换设备时，请先移除旧关联，保存并重启，再读取能力。",
+    "failed": "无法读取，请确认相机配置已生效且连接正常。",
+    "empty": "暂无已发现的事件。可触发一次设备报警后重新读取。",
+    "event": "设备事件",
+    "label": "Frigate 标签",
+    "observed": "已收到",
+    "declared": "设备声明",
+    "add": "关联"
   },
   "documentTitle": {
     "default": "设置 - Frigate",

@@ -399,6 +399,7 @@ class FrigateApp:
             self.ptz_autotracker_thread,
             self.stop_event,
         )
+        self.detected_frames_processor.detection_queue = self.detection_queue
         self.detected_frames_processor.start()
 
     def start_video_output_processor(self) -> None:

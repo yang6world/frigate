@@ -1,1 +1,1 @@
-"""Camera-reported events, independent of Frigate's object detectors."""
+"""Camera event providers, mappings and optional on-demand inference."""

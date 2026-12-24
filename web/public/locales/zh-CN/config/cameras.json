@@ -2,10 +2,29 @@
     "label": "摄像头配置",
     "camera_events": {
         "label": "相机事件",
-        "description": "选择由 Frigate 检测，或使用相机主动上报的报警。保存并重启 Frigate 后生效。",
+        "description": "保存并重启后生效。关闭检测时仍可预览和按原录像设置录像。",
+        "mode": {
+            "label": "检测方式",
+            "description": "模型沿用 Frigate 原生检测。摄像机模式仅处理关联的报警。混合模式按需调用模型。"
+        },
+        "hybrid": {
+            "label": "混合策略",
+            "description": "高精度允许相机或模型独立触发，同类事件合并。辅助只在相机报警缺少目标框时让模型补框，最多等 1 秒。"
+        },
+        "inference_interval": {
+            "label": "运动推理最小间隔（秒）",
+            "description": "持续运动时限制模型调用频率。"
+        },
         "source": {
-            "label": "事件来源",
-            "description": "选择相机上报将停止本机对此摄像头的画面变动分析和目标推理。连接中断时只重连，不切回模型。"
+            "label": "相机协议",
+            "description": "首次使用请先保存协议和连接信息，重启后读取能力并关联事件。"
+        },
+        "onvif_source": {
+            "label": "ONVIF 视频源令牌",
+            "description": "可选。多通道设备可指定只接收该视频源的通知。"
+        },
+        "bindings": {
+            "label": "事件关联"
         },
         "motion": {
             "label": "画面变动",
@@ -51,6 +70,10 @@
         "channel": {
             "label": "ISAPI 通道",
             "description": "海康视频输入通道号。"
+        },
+        "max_on_seconds": {
+            "label": "小蚁报警最长持续时间（秒）",
+            "description": "防止设备漏发 OFF。超时后忽略重复的保留 ON，收到新的实时上报或 OFF 后恢复。"
         },
         "topic_prefix": {
             "label": "小蚁 MQTT 主题前缀",

@@ -291,7 +291,11 @@ def process_frames(
 
         # look for motion if enabled
         camera_reporting = camera_config.camera_events.external
-        motion_boxes = [] if camera_reporting else motion_detector.detect(frame)
+        motion_boxes = (
+            []
+            if camera_reporting and not camera_config.camera_events.precision
+            else motion_detector.detect(frame)
+        )
 
         regions = []
         consolidated_detections = []

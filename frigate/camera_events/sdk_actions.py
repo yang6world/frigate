@@ -4,7 +4,6 @@ import asyncio
 import base64
 import ctypes as ct
 import os
-import sys
 from collections.abc import Callable
 
 from .hcnetsdk import SDKError
@@ -188,10 +187,10 @@ class Actions:
         if sender:
             await asyncio.gather(sender, return_exceptions=True)
 
-    async def run(self) -> None:
-        """Consume private parent commands until the pipe closes."""
+    async def run(self, commands: asyncio.Queue[bytes | None]) -> None:
+        """Consume this login's commands until disconnect or worker shutdown."""
         try:
-            while line := await asyncio.to_thread(sys.stdin.buffer.readline):
+            while line := await commands.get():
                 command, _, data = line.rstrip().partition(b" ")
                 action = command.decode("ascii")
                 if action in DIRECTIONS or action == "stop":
@@ -204,8 +203,13 @@ class Actions:
                         self.notify("talk_error")
                 elif action == "pcm":
                     self.feed(base64.b64decode(data, validate=True))
+                elif action == "voice_error":
+                    self.notify("talk_error")
+                    await self.hangup()
                 elif action == "hangup":
                     await self.hangup()
         finally:
             self.move("stop")
+            if self.stop_timer:
+                self.stop_timer.cancel()
             await self.hangup()

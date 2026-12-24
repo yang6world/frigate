@@ -3,7 +3,10 @@
 import asyncio
 import base64
 import threading
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
+
+from .debug import Diagnostics
 
 if TYPE_CHECKING:
     from frigate.config import CameraConfig
@@ -16,27 +19,39 @@ class Controls:
         self.config = config
         self.loop: asyncio.AbstractEventLoop | None = None
         self.writer: asyncio.StreamWriter | None = None
+        self.route: int | None = None
         self.speaker: Any = None
         self.lock = threading.RLock()
         self.pending = threading.BoundedSemaphore(10)
+        self.debug: Diagnostics | None = None
+        self.on_status: Callable[[str], None] = lambda status: None
 
-    def attach(self, writer: asyncio.StreamWriter) -> None:
+    def capture(self, seconds: int) -> None:
+        self._send(f"capture {seconds}".encode())
+
+    def attach(self, writer: asyncio.StreamWriter, route: int) -> None:
         """Accept commands only after a successful login."""
         with self.lock:
             self.loop = asyncio.get_running_loop()
             self.writer = writer
+            self.route = route
+        self.on_status("online")
+        if self.debug and (remaining := self.debug.remaining(self.config.name)):
+            self.capture(remaining)
 
     def detach(self) -> None:
         """Never replay microphone data or moves after reconnect."""
         with self.lock:
             self.writer = None
+            self.route = None
             self.loop = None
         self.failed()
+        self.on_status("offline")
 
     def _send(self, command: bytes, audio: bool = False) -> bool:
         with self.lock:
-            writer = self.writer
-            if writer is None or self.loop is None:
+            writer, route = self.writer, self.route
+            if writer is None or route is None or self.loop is None:
                 return False
             if audio and not self.pending.acquire(blocking=False):
                 return False
@@ -45,12 +60,13 @@ class Controls:
                 try:
                     if (
                         writer is self.writer
+                        and route == self.route
                         and not writer.is_closing()
                         and (
                             not audio or writer.transport.get_write_buffer_size() < 8192
                         )
                     ):
-                        writer.write(command + b"\n")
+                        writer.write(str(route).encode() + b" " + command + b"\n")
                 finally:
                     if audio:
                         self.pending.release()

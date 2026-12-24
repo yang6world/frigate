@@ -717,10 +717,29 @@
   },
   "camera_events": {
     "label": "Camera events",
-    "description": "Choose Frigate detection or alarms reported by this camera.",
+    "description": "Save and restart to apply. Live view and configured recording remain available when detection is off.",
+    "mode": {
+      "label": "Detection mode",
+      "description": "Model uses native Frigate detection. Camera uses mapped alarms. Hybrid runs inference on demand."
+    },
+    "hybrid": {
+      "label": "Hybrid strategy",
+      "description": "High accuracy accepts either source and merges matching events. Assisted only adds missing boxes, waiting up to one second."
+    },
+    "inference_interval": {
+      "label": "Minimum motion scan interval (seconds)",
+      "description": "Limit inference frequency during continuous motion."
+    },
     "source": {
-      "label": "Event source",
-      "description": "Camera reporting replaces local motion and object detection after restart."
+      "label": "Event provider",
+      "description": "Save the connection settings and restart before reading capabilities and mapping events."
+    },
+    "onvif_source": {
+      "label": "ONVIF video source token",
+      "description": "Optional. Restrict notifications to one source on a multichannel device."
+    },
+    "bindings": {
+      "label": "Event mappings"
     },
     "motion": {
       "label": "Motion",
@@ -768,6 +787,10 @@
     "channel": {
       "label": "ISAPI channel",
       "description": "Hikvision video input channel number."
+    },
+    "max_on_seconds": {
+      "label": "Maximum continuous Yi alarm (seconds)",
+      "description": "End an alarm if OFF is lost. A retained ON cannot reopen it until a new live report or OFF arrives."
     },
     "topic_prefix": {
       "label": "Yi MQTT topic prefix",

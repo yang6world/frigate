@@ -189,6 +189,8 @@ class TestLifecycle(unittest.TestCase):
         self.events = processor.camera_events = CameraEvents(processor)
         with patch("frigate.track.object_processing.CameraState") as create:
             state = create.return_value
+            state.current_frame_time = 1
+            state.get_current_frame.return_value = np.full((360, 640, 3), 120, np.uint8)
             state.callbacks = defaultdict(list)
             state.on.side_effect = lambda name, callback: state.callbacks[name].append(
                 callback
@@ -218,6 +220,8 @@ class TestLifecycle(unittest.TestCase):
         self.send("vmd", "", False)
         self.send("vmd", "", False)
         self.assertEqual(self.published("door/motion"), ["ON", "OFF"])
+        self.assertEqual(len(self.published("door/person/snapshot")), 1)
+        self.assertFalse(self.published("door/motion/snapshot"))
         events = [json.loads(v) for v in self.published("events")]
         self.assertEqual([v["type"] for v in events], ["new", "new", "end", "end"])
         self.assertEqual(events[0]["after"]["id"], events[2]["after"]["id"])
@@ -260,6 +264,66 @@ class TestLifecycle(unittest.TestCase):
 
         return reviews
 
+    def test_retained_person_snapshot(self):
+        self.build()
+        mqtt = self.config.cameras["door"].mqtt
+        mqtt.height = 180
+        mqtt.quality = 55
+        state = self.processor.camera_states["door"]
+        frame = state.get_current_frame.return_value
+        frame[:, :320] = (0, 0, 255)
+        self.send("line", "person", True)
+        state.get_current_frame.assert_called_once_with()
+        self.assertIs(state.save_manual_event_image.call_args.args[0], frame)
+        expected = cv2.resize(frame, (320, 180), interpolation=cv2.INTER_AREA)
+        _, jpeg = cv2.imencode(".jpg", expected, [cv2.IMWRITE_JPEG_QUALITY, 55])
+        self.publish.assert_any_call(
+            "door/person/snapshot", jpeg.tobytes(), retain=True
+        )
+        self.send("line", "", False)
+        self.send("sync", "", None)
+        self.assertEqual(len(self.published("door/person/snapshot")), 1)
+
+        mqtt.height = 0
+        self.send("line", "person", True)
+        images = self.published("door/person/snapshot")
+        self.assertEqual(len(images), 2)
+        self.assertEqual(
+            cv2.imdecode(np.frombuffer(images[1], np.uint8), 1).shape, frame.shape
+        )
+
+    def test_person_snapshot_gates(self):
+        for gate in ("global", "camera", "zones", "no_frame"):
+            with self.subTest(gate=gate):
+                self.build()
+                mqtt = self.config.cameras["door"].mqtt
+                if gate == "global":
+                    self.config.mqtt.enabled = False
+                elif gate == "camera":
+                    mqtt.enabled = False
+                elif gate == "zones":
+                    mqtt.required_zones = ["front"]
+                else:
+                    self.processor.camera_states["door"].current_frame_time = 0
+                self.send("line", "person", True)
+                self.assertFalse(self.published("door/person/snapshot"))
+                self.assertEqual(len(self.published("events")), 1)
+
+    def test_snapshot_encoding_failure_keeps_person_event(self):
+        self.build()
+        with (
+            patch(
+                "frigate.camera_events.runtime.cv2.imencode", return_value=(False, None)
+            ),
+            self.assertLogs("frigate.camera_events.runtime", level="WARNING"),
+        ):
+            self.send("line", "person", True)
+        self.assertFalse(self.published("door/person/snapshot"))
+        self.assertEqual(self.published("door/person"), [1])
+        self.assertTrue(
+            json.loads(self.published("events")[0])["after"]["has_snapshot"]
+        )
+
     def test_full_snapshot_thumbnail_and_review(self):
         self.build("{source: yi_mqtt, topic_prefix: room, motion_as_person: true}")
         db = SqliteDatabase(":memory:")
@@ -282,8 +346,6 @@ class TestLifecycle(unittest.TestCase):
             db.execute_sql("CREATE TABLE event (" + ",".join(columns) + ")")
             state = self.processor.camera_states["door"]
             state.name = "door"
-            state.current_frame_time = 1
-            state.get_current_frame.return_value = np.full((360, 640, 3), 120, np.uint8)
             state.save_manual_event_image.side_effect = lambda *args: (
                 CameraState.save_manual_event_image(state, *args)
             )
@@ -336,6 +398,7 @@ class TestLifecycle(unittest.TestCase):
                 self.assertFalse(self.events.active)
                 self.assertEqual(self.published("door/motion"), ["ON", "OFF"])
                 self.assertEqual(self.published("door/person"), [1, 0])
+                self.assertEqual(len(self.published("door/person/snapshot")), 1)
                 entries = [json.loads(m)["after"] for m in self.published("events")]
                 self.assertEqual(
                     [e["label"] for e in entries], ["motion", "person"] * 2
@@ -365,6 +428,7 @@ class TestLifecycle(unittest.TestCase):
         self.send("sdk_person", "person", True)
         self.assertEqual(self.published("door/person"), [1])
         self.assertFalse(self.published("door/motion"))
+        self.assertEqual(len(self.published("door/person/snapshot")), 1)
         self.send("ignored", "", False, 110)
         self.assertEqual(self.published("door/person"), [1, 0])
 
@@ -407,6 +471,7 @@ class TestLifecycle(unittest.TestCase):
         self.assertEqual(len(self.published("events")), 2)
         self.assertFalse(self.events.active)
         self.assertEqual(client.subscribe.call_count, 2)
+        self.assertFalse(self.published("door/person/snapshot"))
         self.assertEqual(self.published("door/motion")[-1], "OFF")
 
     def test_no_video_does_not_suppress_alarm_or_fake_snapshot(self):

@@ -6,6 +6,7 @@ import logging
 import re
 from importlib.util import find_spec
 from pathlib import Path
+from typing import Literal
 from urllib.parse import quote_plus
 
 import httpx
@@ -1155,6 +1156,52 @@ async def onvif_probe(
                     await onvif_camera.close()
             except Exception as e:
                 logger.debug(f"Error closing ONVIF camera session: {e}")
+
+
+@router.post(
+    "/cameras/{camera_name}/events/debug/{action}",
+    dependencies=[Depends(require_role(["admin"]))],
+    summary="Inspect recent camera notifications",
+)
+async def camera_event_debug(
+    request: Request,
+    camera_name: str,
+    action: Literal["read", "start", "stop", "clear"],
+):
+    """Manage a bounded diagnostic session for the running provider."""
+    events = request.app.detected_frames_processor.camera_events
+    if camera_name not in request.app.frigate_config.cameras:
+        return JSONResponse({"message": "Camera not found"}, status_code=404)
+    if camera_name not in events.cameras:
+        return JSONResponse(
+            {"message": "Camera reporting is not active"}, status_code=409
+        )
+    result = events.debug.snapshot(camera_name, action)
+    if action in ("start", "stop") and (
+        control := events.network.controls.get(camera_name)
+    ):
+        control.capture(result["remaining"])
+    return JSONResponse(
+        {**result, "provider": events.cameras[camera_name].source},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post(
+    "/cameras/{camera_name}/events/capabilities",
+    dependencies=[Depends(require_role(["admin"]))],
+    summary="Read camera event capabilities",
+)
+async def camera_event_capabilities(request: Request, camera_name: str):
+    """Return declared and observed events for the active provider."""
+    events = request.app.detected_frames_processor.camera_events
+    if camera_name not in request.app.frigate_config.cameras:
+        return JSONResponse({"message": "Camera not found"}, status_code=404)
+    if camera_name not in events.cameras:
+        return JSONResponse(
+            {"message": "Save a camera provider and restart first"}, status_code=409
+        )
+    return await events.capabilities(camera_name)
 
 
 @router.delete(

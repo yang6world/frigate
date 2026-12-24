@@ -352,9 +352,11 @@ RUN npm run build \
 
 # Collect final files in a single layer
 FROM scratch AS rootfs
+ARG TARGETARCH
 
 WORKDIR /opt/frigate/
 COPY frigate frigate/
+COPY docker/hcnetsdk/${TARGETARCH}/ docker/hcnetsdk/${TARGETARCH}/
 COPY migrations migrations/
 COPY --from=web-build /work/dist/ web/
 

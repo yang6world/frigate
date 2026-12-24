@@ -318,6 +318,10 @@ class TrackedObjectProcessor(threading.Thread):
         frame_time: float,
         motion_boxes: list,
     ) -> None:
+        if camera_config.camera_events.precision:
+            if motion_boxes:
+                self.camera_events.scan_motion(camera)
+            return
         # publish if motion is currently being detected
         if motion_boxes:
             # only send ON if motion isn't already active
@@ -789,7 +793,9 @@ class TrackedObjectProcessor(threading.Thread):
                     current_tracked_objects,
                     motion_boxes,
                     regions,
-                ) = self.tracked_objects_queue.get(True, 1)
+                ) = self.tracked_objects_queue.get(
+                    True, 0.05 if self.camera_events.scans.pending else 1
+                )
             except queue.Empty:
                 continue
 

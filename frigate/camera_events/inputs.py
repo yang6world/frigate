@@ -10,9 +10,11 @@ from typing import TYPE_CHECKING
 
 import aiohttp
 
-from . import ezviz, isapi
+from . import ezviz, isapi, onvif
 from .controls import Controls
-from .hcnetsdk import SDKError
+from .debug import Diagnostics
+from .discovery import Catalog, keys
+from .metadata import Box
 from .yi_mqtt import TOPICS, YiState
 
 if TYPE_CHECKING:
@@ -34,6 +36,8 @@ class Report:
     active: bool | None
     received: float = field(default_factory=time)
     clock: float = field(default_factory=monotonic)
+    box: Box | None = None
+    retained: bool = False
 
 
 class BrokerInputs:
@@ -41,14 +45,18 @@ class BrokerInputs:
 
     def __init__(self, config: "FrigateConfig") -> None:
         self.enabled = any(
-            camera.enabled_in_config and camera.camera_events.external
+            camera.enabled_in_config and camera.camera_events.receives
             for camera in config.cameras.values()
         )
         self.routes = {
             camera.camera_events.topic_prefix: name
             for name, camera in config.cameras.items()
-            if camera.enabled_in_config and camera.camera_events.source == "yi_mqtt"
+            if camera.enabled_in_config
+            and camera.camera_events.receives
+            and camera.camera_events.source == "yi_mqtt"
         }
+        self.catalog = Catalog()
+        self.debug = Diagnostics()
         self.states: dict[str, YiState] = {}
         self.reports: queue.SimpleQueue[Report] = queue.SimpleQueue()
 
@@ -57,6 +65,7 @@ class BrokerInputs:
         if self.enabled:
             self.reports.put(Report("", "sync", "", None))
         for prefix, name in self.routes.items():
+            self.debug.connection(name, "connecting")
             self.states[name] = YiState()
             topics = [(f"{prefix}/{suffix}", 1) for suffix in TOPICS]
             for topic, _ in topics:
@@ -66,6 +75,7 @@ class BrokerInputs:
     def disconnect(self) -> None:
         """Invalidate snapshots while allowing a short reconnect grace period."""
         for camera in self.states:
+            self.debug.connection(camera, "offline")
             self.reports.put(Report(camera, "yi", "motion", None))
         self.states.clear()
 
@@ -77,26 +87,60 @@ class BrokerInputs:
                 camera = self.routes.get(message.topic[: -len(suffix) - 1])
                 if camera is None or camera not in self.states:
                     return
+                self.debug.record(camera, suffix, message.payload)
                 state = self.states[camera]
                 before = state.motion
+                if suffix == "motion_alert/state":
+                    state.retained = getattr(message, "retain", False) is True
                 state.receive(suffix, message.payload)
-                if before != state.motion:
-                    self.reports.put(Report(camera, "yi", "motion", state.motion))
+                self.debug.connection(
+                    camera,
+                    "online"
+                    if state.motion is not None
+                    else ("connecting" if state.online else "offline"),
+                )
+                if suffix == "capabilities/state" and state.supported:
+                    self.catalog.add(camera, {"motion"})
+                if state.motion is True:
+                    self.catalog.add(camera, {"motion"}, observed=True)
+                fresh = (
+                    suffix == "motion_alert/state"
+                    and state.motion is True
+                    and not state.retained
+                )
+                if before != state.motion or fresh:
+                    self.reports.put(
+                        Report(
+                            camera,
+                            "yi",
+                            "motion",
+                            state.motion,
+                            retained=state.retained,
+                        )
+                    )
                 return
 
 
 class NetworkInputs(threading.Thread):
-    """Run asynchronous ISAPI streams and isolated SDK workers."""
+    """Run asynchronous ISAPI streams and supervise a single SDK process."""
 
     def __init__(
         self,
         config: "FrigateConfig",
         reports: queue.SimpleQueue[Report],
         controls: dict[str, Controls],
+        catalog: Catalog | None = None,
+        debug: Diagnostics | None = None,
     ):
         super().__init__(name="camera_events", daemon=True)
         self.config = config
         self.controls = controls
+        self.catalog = catalog or Catalog()
+        self.debug = debug or Diagnostics()
+        for name, control in self.controls.items():
+            control.debug = self.debug
+            control.on_status = lambda status, n=name: self.connection(n, status)
+        self.disconnected: set[str] = set()
         self.reports = reports
         self.closing = threading.Event()
 
@@ -105,53 +149,67 @@ class NetworkInputs(threading.Thread):
         asyncio.run(self._run())
 
     async def _run(self) -> None:
-        tasks = {
-            name: asyncio.create_task(self._listen(name, camera.camera_events))
+        tasks = [
+            asyncio.create_task(self._listen(name, camera.camera_events))
             for name, camera in list(self.config.cameras.items())
             if camera.enabled_in_config
-            and (camera.camera_events.source == "hikvision" or name in self.controls)
-        }
+            and camera.camera_events.source in ("hikvision", "onvif")
+            and camera.camera_events.receives
+        ]
+        if self.controls:
+            tasks.append(asyncio.create_task(ezviz.run(self.controls, self._report)))
         if not tasks:
             return
         while not self.closing.is_set():
             await asyncio.sleep(0.25)
-        for task in tasks.values():
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks.values(), return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def connection(self, name, status):
+        self.debug.connection(name, status)
+        if status == "online":
+            if name in self.disconnected:
+                self.disconnected.remove(name)
+                self.reports.put(Report(name, "__restore", "", None))
+        elif status in ("offline", "rejected") and name not in self.disconnected:
+            self.disconnected.add(name)
+            self.reports.put(Report(name, "__lost", "", None))
+
+    def _report(
+        self, name: str, rule: str, label: str, active: bool, box: Box | None = None
+    ) -> None:
+        if rule == "__capability":
+            self.catalog.add(name, [label])
+            return
+        if active:
+            self.catalog.add(name, keys(rule, label), observed=True)
+        self.reports.put(Report(name, rule, label, active, box=box))
 
     async def _listen(self, name: str, settings: "CameraEventsConfig") -> None:
+        provider = onvif if settings.source == "onvif" else isapi
         delay = 2
         while not self.closing.is_set():
             try:
-                stream = (
-                    isapi.stream(settings)
-                    if settings.source == "hikvision"
-                    else ezviz.stream(settings, self.controls[name])
-                )
-                async for rule, label, active in stream:
+                async for item in provider.stream(
+                    settings,
+                    ready=lambda: self.connection(name, "online"),
+                    capture=lambda kind, data: self.debug.record(name, kind, data),
+                ):
                     delay = 2
-                    self.reports.put(Report(name, rule, label, active))
-            except (aiohttp.ClientResponseError, SDKError) as error:
-                code = (
-                    error.status
-                    if isinstance(error, aiohttp.ClientResponseError)
-                    else error.code
-                )
+                    self._report(name, *item)
+            except aiohttp.ClientResponseError as error:
+                code = error.status
                 logger.warning("Camera %s alarm connection error %s", name, code)
-                if code in (1, 153, 401, 403):
+                if code in (401, 403):
+                    self.connection(name, "rejected")
                     logger.error("Check credentials for %s and restart Frigate", name)
                     return
-            except RuntimeError:
-                logger.error("Check alarm runtime and SDK installation for %s", name)
-                return
-            except (
-                aiohttp.ClientError,
-                asyncio.IncompleteReadError,
-                OSError,
-                ValueError,
-            ) as error:
+            except Exception as error:  # noqa: BLE001
+                # Unexpected device payloads must not terminate the subscription.
                 logger.warning(
                     "Alarm stream interrupted for %s (%s)", name, type(error).__name__
                 )
+            self.connection(name, "offline")
             await asyncio.sleep(delay)
             delay = min(60, delay * 2)

@@ -1,91 +1,187 @@
 # Camera events
 
-Open **Settings > Camera configuration > Camera events**, select a camera,
-then select a source. Save and restart Frigate. Source changes apply to the
-whole camera. Select **Frigate detection** to use the original `detect`,
-`motion`, and `objects` settings again. Existing cameras default to Frigate.
+In **Settings > Camera configuration > Camera events**, select a mode for
+each camera. Save and restart Frigate. Mode selection is local to Frigate.
+There is no MQTT command or Home Assistant entity for changing the mode.
 
-## Configuration
+| Mode | Alarm decision | Inference |
+| --- | --- | --- |
+| Model | Native Frigate pipeline | Original motion, tracking and detection settings |
+| Camera | Mapped camera alarms | None |
+| Hybrid, high accuracy | A mapped camera alarm **or** a model match starts an event | Local motion or a camera alarm requests a scan |
+| Hybrid, assisted | Mapped camera alarms only | One scan of the alarm frame if a target box is missing |
+| Off | No camera or local video detection events | None |
 
-Merge the relevant section into each existing camera. Keep its FFmpeg inputs
-and go2rtc settings. Replace the example hosts and supply the password variables
-through Frigate's environment or secrets. These snippets only show the additions.
+Keep the detect stream for preview and snapshots. None of these choices
+disables FFmpeg, live view, recording, or separately enabled EZVIZ controls.
+Recordings still depend on the configured recording policies. In Off mode
+there are no video detections to retain, so use continuous recording if needed.
+
+## Discover and map events
+
+1. Choose **Camera** or **Hybrid** and enter the provider connection settings.
+   For a new device, save and restart without mappings. To change devices,
+   remove the old mappings first. Discovery uses the running connection.
+2. Select **Read capabilities**. The admin endpoint returns only advertised
+   and observed signals and the available destination labels. It does not
+   accept credentials, endpoints, or arbitrary topics from the browser.
+   If a device omits a known capability, trigger it on the device and refresh.
+3. Select an event and a Frigate label, then select **Map**. Repeat as needed.
+   Map `motion` to both `motion` and `person` to preserve motion and also
+   trigger a person alarm without adding a custom entity or a sub-label.
+   A broad rule like `linedetection` matches every crossing. Prefer a classified
+   key like `linedetection:car` for vehicles only, or `car` across all rules.
+4. Save and restart. Web changes require a discovered event on that device.
+   Existing mappings survive offline restarts. Capability observations are
+   in memory and repopulate after restart. A mapping never generates an alarm
+   without a matching report. Old source-only YAML with `motion`, `person`
+   and `motion_as_person` is translated in memory. Explicit modes use
+   `bindings` instead of those switches.
+
+The following examples illustrate saved mappings after discovery. Keep your
+FFmpeg and go2rtc configuration. Use Frigate secrets for the passwords.
 
 ```yaml
 cameras:
   jiangjun:
     camera_events:
+      mode: hybrid
+      hybrid: precision
+      inference_interval: 1
       source: hikvision
       host: 192.0.2.10
       user: admin
       password: "{FRIGATE_JIANGJUN_PASSWORD}"
       channel: 1
-      motion: true
-      person: true
       timeout: 10
+      bindings:
+        - {event: person, label: person}
+        - {event: car, label: car}
   entrance:
     camera_events:
+      mode: hybrid
+      hybrid: assist
       source: ezviz
       host: 192.0.2.11
       ezviz_local: true
       password: "{FRIGATE_H6C_VERIFICATION_CODE}"
       ezviz_ptz: true
       ezviz_talk: true
-      motion: true
-      person: false
-      motion_as_person: true
-      port: 8000
-      timeout: 10
+      bindings:
+        - {event: motion, label: motion}
+        - {event: motion, label: person}
   living_room:
     camera_events:
+      mode: camera
       source: yi_mqtt
       topic_prefix: yi12cn/camera
-      motion_as_person: true
+      bindings:
+        - {event: motion, label: motion}
   driveway:
     camera_events:
-      source: frigate
+      mode: camera
+      source: onvif
+      host: 192.0.2.12
+      user: admin
+      password: "{FRIGATE_DRIVEWAY_PASSWORD}"
+      bindings:
+        - {event: RuleEngine/CellMotionDetector/Motion, label: motion}
+  porch:
+    camera_events:
+      mode: model
+  garage:
+    camera_events:
+      mode: "off"
 ```
 
-- **Hikvision** uses Digest authentication on
-  `/ISAPI/Event/notification/alertStream`. Port 0 selects 80 or 443 with
-  `https: true`. HTTPS requires a trusted certificate. Enable the appropriate
-  rules and alarm uploads on the device. Match the video input channel.
-  Ordinary VMD reports produce motion. Explicit human events and supported
-  smart events with a human target produce person. A line crossing or
-  intrusion without a human target cannot establish occupancy. Motion defaults
-  to on and person to off. For person only, set motion to false and person to
-  true. Check the actual firmware payloads on DS-2CD3346SWDP1-LT,
-  DS-2DC2C40MY-DE(F0) and DS-2CD5865F-IZS during commissioning.
-- **EZVIZ CS-H6c** uses private SDK login and V41 arming. Alarm type 3
-  indicates motion. The SDK supplied in `sdk/` is copied from
-  `ezviz-ptz/HCNetSDKCom/lib` for Linux x86-64. The existing Docker build
-  copies this package into the Frigate image. Each camera has a private
-  child process to isolate native callbacks. No listener port or external
-  bridge is needed. Keep the complete directory layout when updating it.
-- **Yi MQTT v0.4** uses the existing Frigate broker. Use a separate prefix
-  for every device. Permit read access to `availability`, `capabilities/state`
-  and `motion_alert/state` below that prefix. The effective alarm alone
-  opens and closes motion events. Retained online, supported capabilities
-  and ON together establish an alarm at receipt time. A retained snapshot
-  cannot prove freshness. Offline history is unavailable.
-- **Motion as person** is opt-in for EZVIZ and Yi. Keep `motion: true`,
-  set `person: false` and enable `motion_as_person`. Each motion interval
-  produces a normal motion event and a normal person event with separate IDs.
-  The person label has no conversion tag or sub-label. The original motion
-  ON/OFF and binary person occupancy topics remain unchanged. Any motion,
-  including lighting changes, can set person occupancy. No additional Home
-  Assistant entities are required. Overlapping events can share a review.
-- **EZVIZ person alarms** depend on the device and firmware. To use them,
-  disable conversion and enable `person`. The worker requests V40 alarms
-  and accepts human targets, positive people counts, and explicit human
-  messages from the SDK's ISAPI callback. Set `motion: false` for human
-  alarms only. If the camera only reports motion, turn person off and use
-  motion or motion conversion. There is no automatic fallback.
-- **Timeout** is measured in seconds from the last ISAPI or SDK report.
-  An explicit inactive report closes the corresponding rule immediately.
-  Yi ON stays active until OFF or until the disconnect grace period expires.
-  Network interruptions trigger reconnection without local inference.
-  After login rejection, correct the credentials and restart.
+### Providers
+
+- **Hikvision** uses HTTP Digest for ISAPI trigger and smart capabilities
+  and the multipart alert stream. Port 0 selects 80 or 443 with HTTPS.
+  Enable rule uploads on the camera and match the video input channel.
+  Unclassified area and line alarms do not imply a person or vehicle.
+- **EZVIZ** queries alarm and smart capabilities on the shared SDK login.
+  V41 arming requests V40 motion classification. The worker also accepts
+  positive people counts and ISAPI alarm payloads. Firmware may provide only
+  motion. Check the observed targets before relying on camera classification.
+- **Yi MQTT v0.4** uses the existing Frigate broker. Allow reads of
+  `availability`, `capabilities/state`, and `motion_alert/state` under
+  a unique prefix. Only effective motion on a supported, online device is
+  actionable. A retained ON is evaluated on receipt. Offline history is unavailable.
+- **ONVIF** uses the device service, GetEventProperties and a renewable
+  PullPoint subscription with WS-Security. Service addresses must use the
+  configured origin. Set `onvif_source` for a specific video source token.
+  Classification and bounding boxes are read when included in notifications.
+  Separate RTSP analytics metadata tracks are not consumed.
+- **Timeout** expires each rule independently after the configured number of
+  seconds. An explicit OFF closes that rule. Yi ON expires on OFF, after
+  the disconnect grace period or at `max_on_seconds` (default 300), whichever
+  comes first. A retained ON cannot reopen a timed-out alarm until a new live
+  ON or OFF arrives. This guard is in memory and resets on restart.
+- **Recovery** resubscribes after transport loss and republishes current
+  motion and occupancy without recreating active events. ONVIF also requests
+  synchronization where supported. Events missed while offline cannot
+  always be recovered. Correct rejected credentials before restarting.
+
+### Inspect incoming events
+
+As an administrator, open camera event settings for a running provider,
+then start event capture. The most recent 50 records per camera stay in
+memory for up to ten minutes. Closing the dialog leaves capture running.
+Clear empties the list. Stop discards the records and ends capture.
+The view shows redacted XML, JSON, Yi state messages and decoded SDK alarm
+codes. Binary alarm buffers, images and audio are excluded. Inspect any
+remaining device-specific identifiers before sharing diagnostics.
+
+### Hybrid behavior
+
+High accuracy runs a single full-frame model pass per request, filtered by
+`objects.track` plus mapped object labels and the configured object filters.
+`inference_interval` limits scans during continuous motion. Local motion
+alone requests a scan without announcing a second camera motion alarm.
+There is one active event per camera and label, with independent camera and
+model deadlines. Occupancy is binary per label. It cannot count individuals.
+
+Valid camera coordinates take priority. When a model box is needed, the
+snapshot waits up to one second for the same frame. A missing, late or
+unrelated match leaves the full image unannotated. Assisted inference never
+changes the label, starts another alarm or cancels the camera alarm. Scans
+share Frigate's existing detector pool. No second model is loaded.
+
+## HCNetSDK packages
+
+Docker copies only `docker/hcnetsdk/<TARGETARCH>/` into the image. The
+worker selects the matching directory automatically. Both builds use the
+same camera settings. 32-bit ARM is unsupported.
+
+Both packages use HCNetSDK 6.1.11.30, build 2026-08-05. Copy the entire
+`lib/` tree from the matching distribution when updating it.
+
+| Linux architecture | Distribution |
+| --- | --- |
+| amd64 (x86-64) | `HCNetSDKV6.1.11.30_build20260805_linux64_20261209134546.zip` |
+| arm64 (AArch64) | `HCNetSDKV6.1.11.30_build20260805_ArmLinux64_20261209134505.zip` |
+
+Keep the ARM64 OpenAL runtime dependencies in the image. The worker sets
+its own library search path for the bundled OpenSSL and audio libraries.
+Frigate and FFmpeg keep their system libraries.
+
+## Shared SDK worker
+
+Frigate starts one worker if any enabled camera uses SDK alarms, PTZ or
+talk. The worker configures four asynchronous I/O threads for the whole
+SDK and initializes it once. The parent allows 60 seconds for startup.
+
+Each camera has its own login, alarm channel when enabled, control loop,
+and speaker session. Callbacks identify the camera by the SDK login ID.
+The worker drops alarms with missing, invalid or unknown login IDs.
+Commands carry a separate route number that expires with the login.
+
+A camera connection failure retries only that camera, with a delay of
+2 to 60 seconds. A rejected login stays disabled until Frigate restarts.
+A worker crash interrupts all SDK cameras. Frigate discards the old
+control routes and restarts the worker with the remaining cameras.
+Microphone sessions must be started again after a disconnect.
 
 ## EZVIZ login and live controls
 
@@ -97,7 +193,7 @@ leave `ezviz_local` off and set the SDK username and password. The worker
 uses only the configured method.
 
 Enable `ezviz_ptz` and `ezviz_talk` separately. Keep the host, port and login
-when switching to `source: frigate` to use the same controls alongside model
+when switching to `mode: model` to use the same controls alongside model
 detection. The controls use HCNetSDK, with no ONVIF configuration or bridge.
 Remove any old ONVIF bridge entry and the separate go2rtc backchannel URL
 when retiring the bridge. Keep the original video and audio stream.
@@ -115,10 +211,8 @@ when retiring the bridge. Keep the original video and audio stream.
 
 ## Recording and Home Assistant
 
-Keep the detect stream for frames and snapshots. Camera reporting skips local
-pixel motion analysis and model inference. There are no generated boxes,
-zone assignments, tracking paths or numerical model scores. A camera alarm
-can still arrive while video is unavailable.
+Camera alarms can arrive while video is unavailable. They do not create synthetic
+zones, paths or confidence values. An event with no video frame has no image.
 
 Enable recording and a record input for review and playback. Review uses
 Frigate's manual-event label rules. For example, to put person in Alerts and
@@ -135,7 +229,7 @@ review:
     labels: [motion]
 ```
 
-Camera mode uses `all` for alert and detection retention at runtime so that
+Camera and hybrid modes use `all` for alert and detection retention at runtime so that
 recordings overlapping reviews and their pre/post buffers survive without local
 motion boxes. This also affects other reviews on the same camera. Recording
 enablement, retention days and continuous recording remain under your control.
@@ -147,8 +241,18 @@ With the default MQTT prefix, check the following in Home Assistant.
 | --- | --- |
 | `frigate/entrance/motion` | ON and OFF for a motion alarm |
 | `frigate/entrance/person` and `frigate/entrance/person/active` | Binary occupancy, 1 or 0 |
+| `frigate/entrance/person/snapshot` | Retained full-frame JPEG at the start of each person alarm, including motion converted to person |
+| `frigate/driveway/car` and `frigate/driveway/car/active` | Vehicle occupancy for a camera mapped to car |
+| `frigate/driveway/car/snapshot` | Latest vehicle JPEG when mapped to car |
 | `frigate/events` | One new/end pair per alarm, with a stable `after.id`, `after.label` and `after.source` |
 | `frigate/reviews` | Review new/update/end with associated event IDs, when recording and review are enabled |
+
+Object snapshots use the same frame as the event image. MQTT can draw
+a valid camera or model box when `bounding_box` is enabled. They respect
+the camera's MQTT `height` and `quality`. Both global and camera MQTT must be
+enabled. Leave `mqtt.required_zones` empty for these snapshots because camera
+alarms have no location. Motion alone and repeated reports during an active
+alarm do not replace the retained image.
 
 For a given automation choose one trigger topic to avoid duplicate notifications.
 The separate `motion/state` and `detect/state` switches refer to local analysis.
@@ -164,18 +268,20 @@ Keep protocol code here, the configuration model in
 `web/src/components/config-form/section-configs/camera_events/`.
 
 1. Check the configuration hooks in `config/camera/camera.py`, `config/config.py`
-   and password redaction in `api/app.py`.
+   and the validation, credential and route hooks in `api/app.py`, `api/config_util.py` and `api/camera.py`.
 2. Check MQTT reconnects in `comms/mqtt.py`, runtime toggles in
    `comms/dispatcher.py` and the per-frame bypass in `video/detect.py`.
 3. Check the manual event payload in `track/object_processing.py` and the
-   new/update/end review publications in `review/maintainer.py`.
+   new/update/end review publications in `review/maintainer.py`. Verify the detector queue wiring in `app.py`.
 4. Verify the settings page and section registrations, locale keys and
    `use-camera-activity.ts`. Regenerate English config translations with
    `python3 generate_config_translations.py` from the repository root.
 5. Check camera-scoped authorization in `comms/ws.py`, PTZ and snapshot
    routes in `api/media.py`, and the live view hooks in `LiveCameraView.tsx`.
-6. Run the following in the Frigate development environment. The SDK load
-   test requires Linux x86-64. No physical cameras are used by these tests.
+6. Check the architecture-specific copy in `docker/main/Dockerfile` and
+   the ARM64 OpenAL dependency in `docker/main/install_deps.sh`.
+7. Run the following in the Frigate development environment on Linux
+   amd64 and arm64. No physical cameras are used by these tests.
 
 ```sh
 python3 -u -m unittest discover -s frigate/test -p 'test_camera_events*.py'

@@ -26,7 +26,10 @@ class TestIsapi(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 parse_alert(xml(rule, "human"), 1), (rule.lower(), "person", True)
             )
-        self.assertIsNone(parse_alert(xml("linedetection", "vehicle"), 1))
+        self.assertEqual(
+            parse_alert(xml("linedetection", "vehicle"), 1),
+            ("linedetection", "car", True),
+        )
         self.assertIsNone(parse_alert(xml("fielddetection"), 1))
         self.assertIsNone(parse_alert(xml("videoloss", "human"), 1))
         self.assertIsNone(parse_alert(xml(), 2))

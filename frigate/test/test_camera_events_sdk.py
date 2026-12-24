@@ -1,34 +1,61 @@
-"""Exercise the SDK callback without a physical camera or native library."""
+"""Check the native SDK and simulate camera callbacks without a device."""
 
 import ctypes as ct
 import platform
 import sys
 import unittest
+from contextlib import chdir
 from unittest.mock import Mock, call
 
 from frigate.camera_events import hcnetsdk as sdk
-from frigate.camera_events.ezviz import LIB, decode_alarm
+from frigate.camera_events.ezviz import decode_alarm, sdk_path
 
 
 class TestSDK(unittest.TestCase):
+    def test_sdk_paths(self):
+        for machine, arch in (
+            ("x86_64", "amd64"),
+            ("amd64", "amd64"),
+            ("aarch64", "arm64"),
+            ("arm64", "arm64"),
+        ):
+            self.assertEqual(sdk_path(machine).parent.name, arch)
+        with self.assertRaises(RuntimeError):
+            sdk_path("armv7l")
+
     @unittest.skipUnless(
-        sys.platform == "linux" and platform.machine() == "x86_64",
-        "The supplied SDK requires Linux x86-64",
+        sys.platform == "linux" and platform.machine() in ("x86_64", "aarch64"),
+        "HCNetSDK requires Linux amd64 or arm64",
     )
     def test_packaged_library_without_camera(self):
-        native = ct.CDLL(str(LIB))
-        ct.CDLL(str(LIB.parent / "HCNetSDKCom" / "libHCAlarm.so"))
-        callback = sdk._Message(lambda *args: 1)
-        self.assertTrue(native.NET_DVR_Init())
-        try:
-            self.assertTrue(native.NET_DVR_SetConnectTime(3000, 1))
-            self.assertTrue(native.NET_DVR_SetReconnect(5000, 1))
-            self.assertTrue(native.NET_DVR_SetDVRMessageCallBack_V31(callback, None))
-        finally:
-            self.assertTrue(native.NET_DVR_Cleanup())
+        library = sdk_path(platform.machine())
+        self.enterContext(chdir(library.parent))
+        native = ct.CDLL(str(library))
+        for operation in (
+            "GetLastError",
+            "GetDeviceAbility",
+            "GetSTDAbility",
+            "Login_V30",
+            "Login_V40",
+            "Logout",
+            "SetupAlarmChan_V41",
+            "CloseAlarmChan_V30",
+            "PTZControl_Other",
+            "GetCurrentAudioCompress",
+            "StartVoiceCom_MR_V30",
+            "VoiceComSendData",
+            "StopVoiceCom",
+        ):
+            self.assertTrue(callable(getattr(native, f"NET_DVR_{operation}")))
+        with sdk.initialize(native, Mock(), Mock()):
+            self.assertEqual(native.NET_DVR_GetSDKBuildVersion(), 0x06010B1E)
+            for component in ("HCAlarm", "HCVoiceTalk", "HCPreview", "AudioIntercom"):
+                ct.CDLL(str(library.parent / "HCNetSDKCom" / f"lib{component}.so"))
 
-    def test_linux_amd64_layout(self):
-        # Compared to clang -target x86_64-pc-linux-gnu record layouts.
+    def test_linux_64_bit_layout(self):
+        self.assertEqual(ct.sizeof(sdk.ThreadPool), 68)
+        self.assertEqual(sdk.Alarmer.user_id.offset, 8)
+        # Both supported Linux architectures use the LP64 data model.
         self.assertEqual(ct.sizeof(sdk.Login), 416)
         self.assertEqual(sdk.Login.port.offset, 130)
         self.assertEqual(sdk.Login.user.offset, 132)
@@ -39,8 +66,8 @@ class TestSDK(unittest.TestCase):
     def test_local_login_and_control_only(self):
         native = Mock()
         native.NET_DVR_Login_V30.return_value = 3
-        with sdk.listen(
-            native, "door", 8000, "admin", "abc", None, local=True
+        with sdk.login_device(
+            native, "door", 8000, "admin", "abc", local=True
         ) as session:
             self.assertEqual(session, 3)
             self.assertEqual(
@@ -59,7 +86,7 @@ class TestSDK(unittest.TestCase):
             payload[25] = target
             alarm = sdk.read_alarm(sdk.COMM_ALARM_V40, address, len(payload))
             self.assertEqual(
-                decode_alarm(alarm)[1], "person" if target == 1 else "motion"
+                decode_alarm(alarm)[1], {0: "motion", 1: "person", 2: "car"}[target]
             )
         self.assertEqual(sdk.read_alarm(sdk.COMM_ALARM_V40, address, 25), 3)
         self.assertIsNone(
@@ -81,17 +108,28 @@ class TestSDK(unittest.TestCase):
         native.NET_DVR_Login_V40.return_value = 0
         native.NET_DVR_SetupAlarmChan_V41.return_value = 7
         received = []
-        with sdk.listen(native, "camera", 8000, "test", "fake", received.append):
+        with (
+            sdk.initialize(
+                native, lambda user, data: received.append((user, data)), Mock()
+            ),
+            sdk.login_device(native, "camera", 8000, "test", "fake") as session,
+            sdk.arm_device(native, session, False),
+        ):
+            alarmer = sdk.Alarmer(user_id_valid=1, user_id=0)
+            source = ct.byref(alarmer)
             callback = native.NET_DVR_SetDVRMessageCallBack_V31.call_args.args[0]
             value = ct.c_uint32(3)
             for command in (sdk.COMM_ALARM, sdk.COMM_ALARM_V30, sdk.COMM_ALARM_V40):
-                callback(command, None, ct.byref(value), 4, None)
-            callback(sdk.COMM_ALARM, None, ct.byref(value), 2, None)
-            callback(sdk.COMM_ALARM, None, None, 4, None)
+                callback(command, source, ct.byref(value), 4, None)
+            callback(sdk.COMM_ALARM, source, ct.byref(value), 2, None)
+            callback(sdk.COMM_ALARM, source, None, 4, None)
             callback(0xFFFF, None, ct.byref(value), 4, None)
             value.value = 1
+            callback(sdk.COMM_ALARM, source, ct.byref(value), 4, None)
+            alarmer.user_id_valid = 0
+            callback(sdk.COMM_ALARM, source, ct.byref(value), 4, None)
             callback(sdk.COMM_ALARM, None, ct.byref(value), 4, None)
-        self.assertEqual(received, [3, 3, 3, 1])
+        self.assertEqual(received, [(0, 3), (0, 3), (0, 3), (0, 1)])
         self.assertEqual(
             native.method_calls[-3:],
             [
@@ -121,7 +159,9 @@ class TestSDK(unittest.TestCase):
         native.NET_DVR_GetLastError.return_value = 23
         with (
             self.assertRaisesRegex(sdk.SDKError, "SDK error 23"),
-            sdk.listen(native, "camera", 8000, "test", "fake", Mock()),
+            sdk.initialize(native, Mock(), Mock()),
+            sdk.login_device(native, "camera", 8000, "test", "fake") as session,
+            sdk.arm_device(native, session, True),
         ):
             self.fail("Unexpected successful arming")
         native.NET_DVR_CloseAlarmChan_V30.assert_not_called()
@@ -132,7 +172,7 @@ class TestSDK(unittest.TestCase):
         native = Mock()
         with (
             self.assertRaises(ValueError),
-            sdk.listen(native, "camera", 8000, "test", "a" * 64, Mock()),
+            sdk.login_device(native, "camera", 8000, "test", "a" * 64),
         ):
             self.fail("Unexpected login")
         native.NET_DVR_Init.assert_not_called()

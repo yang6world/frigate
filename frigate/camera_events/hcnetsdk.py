@@ -1,9 +1,9 @@
-"""Bindings for the supplied Linux x86-64 HCNetSDK."""
+"""Bindings for the Linux amd64 and arm64 HCNetSDK libraries."""
 
 import ctypes as ct
 import hashlib
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 
 # HCNetSDK.h uses 32-bit LONG and DWORD even on LP64.
 _LONG = ct.c_int32
@@ -11,11 +11,35 @@ _DWORD = ct.c_uint32
 _POINTER = ct.c_void_p
 _Message = ct.CFUNCTYPE(ct.c_int, _LONG, _POINTER, _POINTER, _DWORD, _POINTER)
 
+_ExceptionCallback = ct.CFUNCTYPE(None, _DWORD, _LONG, _LONG, _POINTER)
+NET_SDK_INIT_CFG_THREAD_POOL = 6
+EXCEPTION_EXCHANGE = 0x8000
+EXCEPTION_AUDIOEXCHANGE = 0x8001
+EXCEPTION_ALARM = 0x8002
+EXCEPTION_RELOGIN_FAILED = 0x8044
+EXCEPTION_ALARM_RECONNECT_CLOSED = 0x8046
+
 COMM_ALARM = 0x1100
 COMM_ALARM_V30 = 0x4000
 COMM_ALARM_V40 = 0x4007
 COMM_ISAPI_ALARM = 0x6009
 COMM_PEOPLE_DETECTION_UPLOAD = 0x4014
+
+
+class Alarmer(ct.Structure):
+    """NET_DVR_ALARMER prefix identifying the login that armed this device."""
+
+    _fields_ = [
+        ("user_id_valid", ct.c_ubyte),
+        ("other_flags", ct.c_ubyte * 7),
+        ("user_id", _LONG),
+    ]
+
+
+class ThreadPool(ct.Structure):
+    """NET_DVR_INIT_CFG_Thread_Pool in HCNetSDK 6.1.11.30."""
+
+    _fields_ = [("async_io_threads", _DWORD), ("reserved", ct.c_ubyte * 64)]
 
 
 class Login(ct.Structure):
@@ -75,14 +99,10 @@ def read_alarm(command: int, data: int, length: int) -> int | bytes | str | None
     if command in (COMM_ALARM, COMM_ALARM_V30, COMM_ALARM_V40):
         if length >= ct.sizeof(_DWORD):
             kind = _DWORD.from_address(data).value
-            # Linux amd64 NET_DVR_ALARMINFO_V40, struAlarmChannel.byTarget.
-            if (
-                command == COMM_ALARM_V40
-                and kind == 3
-                and length > 25
-                and ct.c_ubyte.from_address(data + 25).value == 1
-            ):
-                return "person"
+            # NET_DVR_ALARMINFO_V40, struAlarmChannel.byTarget.
+            if command == COMM_ALARM_V40 and kind == 3 and length > 25:
+                target = ct.c_ubyte.from_address(data + 25).value
+                return {1: "person", 2: "car", 3: "animal"}.get(target, kind)
             return kind
     elif command == COMM_PEOPLE_DETECTION_UPLOAD:
         # NET_DVR_PEOPLE_DETECTION_RESULT contains eight 56-byte regions.
@@ -98,6 +118,49 @@ def read_alarm(command: int, data: int, length: int) -> int | bytes | str | None
     return None
 
 
+class Ability(ct.Structure):
+    """NET_DVR_STD_ABILITY from HCNetSDK 6.1.11.30."""
+
+    _fields_ = [
+        ("condition", _POINTER),
+        ("condition_size", _DWORD),
+        ("output", _POINTER),
+        ("output_size", _DWORD),
+        ("status", _POINTER),
+        ("status_size", _DWORD),
+        ("returned", _DWORD),
+        ("reserved", ct.c_ubyte * 32),
+    ]
+
+
+def capabilities(sdk, session: int, channel: int) -> set[str]:
+    """Query alarm, smart and trigger XML on the existing login."""
+    from .discovery import hik_capabilities
+
+    result = set()
+    request = f'<AlarmAbility version="2.0"><channelID>{channel}</channelID></AlarmAbility>'.encode()
+    for code in (0x00A, 3500, 3501):
+        output = ct.create_string_buffer(256 * 1024)
+        try:
+            if code == 0x00A:
+                ok = sdk.NET_DVR_GetDeviceAbility(
+                    session, code, request, len(request), output, len(output)
+                )
+            else:
+                params = Ability(
+                    None,
+                    0,
+                    ct.addressof(output),
+                    len(output),
+                )
+                ok = sdk.NET_DVR_GetSTDAbility(session, code, ct.byref(params))
+            if ok and output.value:
+                result.update(hik_capabilities(output.value, channel))
+        except (ValueError, AttributeError, OSError):
+            continue
+    return result
+
+
 def _credential(value: str, size: int) -> bytes:
     encoded = value.encode()
     if not encoded or len(encoded) >= size or b"\0" in encoded:
@@ -105,60 +168,98 @@ def _credential(value: str, size: int) -> bytes:
     return encoded
 
 
+def _check(sdk: ct.CDLL, operation: str, success: bool) -> None:
+    if not success:
+        raise SDKError(operation, sdk.NET_DVR_GetLastError())
+
+
 @contextmanager
-def listen(
+def initialize(
+    sdk: ct.CDLL,
+    receive: Callable[[int, int | bytes | str], None],
+    exception: Callable[[int, int], None],
+) -> Iterator[None]:
+    """Own the process-wide callbacks until every camera has logged out."""
+
+    @_Message
+    def on_alarm(command, alarmer, data, length, context):
+        if alarmer:
+            source = Alarmer.from_address(alarmer)
+            if source.user_id_valid == 1:
+                value = read_alarm(command, data, length)
+                if value is not None:
+                    receive(source.user_id, value)
+        return 1
+
+    @_ExceptionCallback
+    def on_exception(kind, session, handle, context):
+        exception(session, kind)
+
+    pool = ThreadPool(async_io_threads=4)
+    _check(
+        sdk,
+        "ThreadPool",
+        sdk.NET_DVR_SetSDKInitCfg(NET_SDK_INIT_CFG_THREAD_POOL, ct.byref(pool)),
+    )
+    _check(sdk, "Init", sdk.NET_DVR_Init())
+    try:
+        _check(sdk, "SetConnectTime", sdk.NET_DVR_SetConnectTime(3000, 1))
+        _check(sdk, "SetReconnect", sdk.NET_DVR_SetReconnect(5000, 1))
+        _check(
+            sdk, "SetCallback", sdk.NET_DVR_SetDVRMessageCallBack_V31(on_alarm, None)
+        )
+        _check(
+            sdk,
+            "SetExceptionCallback",
+            sdk.NET_DVR_SetExceptionCallBack_V30(0, None, on_exception, None),
+        )
+        yield
+    finally:
+        sdk.NET_DVR_Cleanup()
+
+
+@contextmanager
+def login_device(
     sdk: ct.CDLL,
     host: str,
     port: int,
     user: str,
     password: str,
-    receive: Callable[[int | bytes | str], None] | None,
     *,
     local: bool = False,
-    person: bool = False,
 ) -> Iterator[int]:
-    """Arm a single device in a worker owning the SDK's process-wide callback."""
+    """Own one login without changing the global SDK state."""
     login = Login(
         host=_credential(host, 129),
         port=port,
         user=_credential(user, 64),
         password=_credential(password, 64),
     )
-
-    @_Message
-    def on_alarm(command, alarmer, data, length, context):
-        value = read_alarm(command, data, length)
-        if value is not None and receive is not None:
-            receive(value)
-        return 1
-
-    def check(operation: str, success: bool) -> None:
-        if not success:
-            raise SDKError(operation, sdk.NET_DVR_GetLastError())
-
-    # Keep on_alarm alive through CloseAlarmChan, Logout and Cleanup.
-    with ExitStack() as cleanup:
-        check("Init", sdk.NET_DVR_Init())
-        cleanup.callback(sdk.NET_DVR_Cleanup)
-        check("SetConnectTime", sdk.NET_DVR_SetConnectTime(3000, 1))
-        check("SetReconnect", sdk.NET_DVR_SetReconnect(5000, 1))
-        check("SetCallback", sdk.NET_DVR_SetDVRMessageCallBack_V31(on_alarm, None))
-        # NET_DVR_DEVICEINFO_V40 is output only, 344 bytes in this SDK.
-        device_info = (_DWORD * 86)()
-        if local:
-            # EZVIZ LAN protocol uses the middle 16 hex digits of the
-            # verification code digest. Never retry with a different identity.
-            secret = hashlib.md5(login.password).hexdigest()[8:24].encode()
-            session = sdk.NET_DVR_Login_V30(
-                login.host, port, b"EZ_LOCAL_USER", secret, ct.byref(device_info)
-            )
-        else:
-            session = sdk.NET_DVR_Login_V40(ct.byref(login), ct.byref(device_info))
-        check("Login", session >= 0)
-        cleanup.callback(sdk.NET_DVR_Logout, session)
-        if receive is not None:
-            setup = SetupAlarm(size=ct.sizeof(SetupAlarm), level=1, return_v40=person)
-            handle = sdk.NET_DVR_SetupAlarmChan_V41(session, ct.byref(setup))
-            check("SetupAlarmChan", handle >= 0)
-            cleanup.callback(sdk.NET_DVR_CloseAlarmChan_V30, handle)
+    # NET_DVR_DEVICEINFO_V40 is output only, 344 bytes in this SDK.
+    device_info = (_DWORD * 86)()
+    if local:
+        # EZVIZ LAN protocol uses the middle 16 hex digits of the
+        # verification code digest. Never retry with a different identity.
+        secret = hashlib.md5(login.password).hexdigest()[8:24].encode()
+        session = sdk.NET_DVR_Login_V30(
+            login.host, port, b"EZ_LOCAL_USER", secret, ct.byref(device_info)
+        )
+    else:
+        session = sdk.NET_DVR_Login_V40(ct.byref(login), ct.byref(device_info))
+    _check(sdk, "Login", session >= 0)
+    try:
         yield session
+    finally:
+        sdk.NET_DVR_Logout(session)
+
+
+@contextmanager
+def arm_device(sdk: ct.CDLL, session: int, person: bool) -> Iterator[None]:
+    """Arm only once the login has a registered callback destination."""
+    setup = SetupAlarm(size=ct.sizeof(SetupAlarm), level=1, return_v40=person)
+    handle = sdk.NET_DVR_SetupAlarmChan_V41(session, ct.byref(setup))
+    _check(sdk, "SetupAlarmChan", handle >= 0)
+    try:
+        yield
+    finally:
+        sdk.NET_DVR_CloseAlarmChan_V30(handle)

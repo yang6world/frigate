@@ -1,9 +1,48 @@
 {
   "cameraEventSource": {
-    "frigate": "Frigate detection",
+    "frigate": "Select a provider",
     "hikvision": "Hikvision ISAPI",
     "ezviz": "EZVIZ HCNetSDK",
-    "yi_mqtt": "Yi MQTT"
+    "yi_mqtt": "Yi MQTT",
+    "onvif": "ONVIF events"
+  },
+  "cameraEventMode": {
+    "model": "Model",
+    "camera": "Camera",
+    "hybrid": "Hybrid",
+    "off": "Off"
+  },
+  "cameraEventHybrid": {
+    "precision": "High accuracy",
+    "assist": "Assisted"
+  },
+  "cameraDebug": {
+    "title": "Raw camera events",
+    "help": "Capture up to 50 redacted notifications in memory for 10 minutes. Closing this window keeps capture running. Stop to erase immediately. Images and audio are excluded.",
+    "start": "Start capture",
+    "stop": "Stop and erase",
+    "clear": "Clear",
+    "reload": "Refresh",
+    "wait": "Waiting for a camera notification",
+    "online": "Connected",
+    "offline": "Disconnected",
+    "connecting": "Connecting",
+    "rejected": "Authentication failed"
+  },
+  "cameraMapping": {
+    "title": "Event mappings",
+    "read": "Read capabilities",
+    "reading": "Reading…",
+    "help": "Only advertised or observed events can be mapped. Map motion to both motion and person to keep motion and trigger a person event. Unmapped signals do not directly start events.",
+    "remove": "Remove",
+    "restart": "For a new or changed provider, remove old mappings, save and restart before reading capabilities.",
+    "failed": "Unable to read capabilities. Check the active provider and connection.",
+    "empty": "No events discovered yet. Trigger a camera alarm and read again.",
+    "event": "Device event",
+    "label": "Frigate label",
+    "observed": "Observed",
+    "declared": "Advertised",
+    "add": "Map"
   },
   "documentTitle": {
     "default": "Settings - Frigate",

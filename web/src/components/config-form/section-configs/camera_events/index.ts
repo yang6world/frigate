@@ -1,11 +1,15 @@
 import { NumberWidget } from "../../theme/widgets/NumberWidget";
 import type { SectionConfigOverrides } from "../types";
 import { CameraEventFields } from "./CameraEventFields";
+import { EventBindings } from "./EventBindings";
 
 const cameraEvents: SectionConfigOverrides = {
   base: {
     overrideFields: [],
     fieldOrder: [
+      "mode",
+      "hybrid",
+      "inference_interval",
       "source",
       "ezviz_ptz",
       "ezviz_talk",
@@ -17,19 +21,29 @@ const cameraEvents: SectionConfigOverrides = {
       "password",
       "channel",
       "topic_prefix",
+      "onvif_source",
+      "bindings",
       "motion",
       "person",
       "motion_as_person",
       "timeout",
+      "max_on_seconds",
     ],
     uiSchema: {
       "ui:ObjectFieldTemplate": CameraEventFields,
+      mode: { "ui:options": { size: "md", enumI18nPrefix: "cameraEventMode" } },
+      hybrid: {
+        "ui:options": { size: "md", enumI18nPrefix: "cameraEventHybrid" },
+      },
+      inference_interval: { "ui:widget": NumberWidget },
+      bindings: { "ui:field": EventBindings },
       source: {
         "ui:options": { size: "md", enumI18nPrefix: "cameraEventSource" },
       },
       password: { "ui:widget": "password" },
       port: { "ui:widget": NumberWidget },
       timeout: { "ui:widget": NumberWidget },
+      max_on_seconds: { "ui:widget": NumberWidget },
     },
   },
 };

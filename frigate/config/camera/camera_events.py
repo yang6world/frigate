@@ -2,8 +2,9 @@
 
 from typing import TYPE_CHECKING, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, TypeAdapter, model_validator
 
+from frigate.camera_events.metadata import valid_key
 from frigate.config.base import FrigateBaseModel
 from frigate.config.env import EnvString
 
@@ -13,13 +14,41 @@ if TYPE_CHECKING:
     from frigate.config import CameraConfig, FrigateConfig
 
 
-class CameraEventsConfig(FrigateBaseModel):
-    """Use one producer for video events on a camera."""
+class EventBinding(FrigateBaseModel):
+    """Map one discovered device event to one Frigate label."""
 
-    source: Literal["frigate", "hikvision", "ezviz", "yi_mqtt"] = Field(
+    event: str = Field(min_length=1, max_length=240)
+    label: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_ -]{0,63}$")
+
+    @model_validator(mode="after")
+    def validate_binding(self) -> Self:
+        if not valid_key(self.event) or self.label in ("all", "active"):
+            raise ValueError("Invalid event or object label")
+        return self
+
+
+class CameraEventsConfig(FrigateBaseModel):
+    """Choose a video detection strategy and camera event provider."""
+
+    mode: Literal["model", "camera", "hybrid", "off"] = Field(
+        default_factory=lambda: "model", title="Detection mode"
+    )
+    hybrid: Literal["precision", "assist"] = Field(
+        default="precision", title="Hybrid strategy"
+    )
+    inference_interval: float = Field(
+        default=1.0, ge=0.2, le=60, title="Minimum seconds between motion scans"
+    )
+    bindings: list[EventBinding] = Field(
+        default_factory=list, max_length=128, title="Event mappings"
+    )
+    onvif_source: str = Field(
+        default="", max_length=128, title="ONVIF video source token"
+    )
+    source: Literal["frigate", "hikvision", "ezviz", "yi_mqtt", "onvif"] = Field(
         default="frigate",
         title="Event source",
-        description="Camera reporting replaces local motion and object detection after restart.",
+        description="Select the camera event provider. Restart after saving.",
     )
     motion: bool = Field(
         default=True, title="Motion", description="Accept camera motion alarms."
@@ -84,6 +113,9 @@ class CameraEventsConfig(FrigateBaseModel):
         title="Yi MQTT topic prefix",
         description="Unique camera prefix on the Frigate broker, such as yi12cn/camera.",
     )
+    max_on_seconds: int = Field(
+        default=300, ge=1, le=86400, title="Maximum continuous Yi alarm (seconds)"
+    )
     timeout: int = Field(
         default=10,
         ge=1,
@@ -92,45 +124,83 @@ class CameraEventsConfig(FrigateBaseModel):
         description="Seconds after the last Hikvision or EZVIZ report if no end arrives. Also the Yi disconnect grace period.",
     )
 
-    @property
-    def external(self) -> bool:
-        """Return whether the camera owns video events."""
-        return self.source != "frigate"
-
-    @property
-    def sdk_enabled(self) -> bool:
-        """Keep controls independent of the event producer."""
-        return self.source == "ezviz" or self.ezviz_ptz or self.ezviz_talk
-
-    @property
-    def reports_person(self) -> bool:
-        """Include motion-derived occupancy on cameras without human alarms."""
-        return self.person or self.motion_as_person
-
-    @model_validator(mode="after")
-    def validate_source(self) -> Self:
-        """Require settings only for the selected provider."""
-        if self.sdk_enabled and self.source not in ("ezviz", "frigate"):
-            raise ValueError("EZVIZ controls require EZVIZ or Frigate detection")
-        if not self.external and not self.sdk_enabled:
-            return self
-        if self.external and not (self.motion or self.person):
-            raise ValueError("Select at least one alarm type")
-        if self.person and self.source == "yi_mqtt":
-            raise ValueError("Yi only reports motion")
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_source(cls, value):
+        """Read existing source-only YAML without enabling new alarm types."""
         if (
-            self.external
-            and self.motion_as_person
-            and (
-                self.source not in ("ezviz", "yi_mqtt")
-                or not self.motion
-                or self.person
-            )
+            not isinstance(value, dict)
+            or "mode" in value
+            or value.get("source", "frigate") == "frigate"
         ):
+            return value
+        result = {**value, "mode": "camera"}
+        if "bindings" in result:
+            return result
+        source = value["source"]
+        boolean = TypeAdapter(bool)
+        motion = boolean.validate_python(value.get("motion", True))
+        person = boolean.validate_python(value.get("person", False))
+        convert = boolean.validate_python(value.get("motion_as_person", False))
+        if not motion and not person:
+            raise ValueError("Select at least one alarm type")
+        if person and source == "yi_mqtt":
+            raise ValueError("Yi only reports motion")
+        if convert and (source not in ("ezviz", "yi_mqtt") or not motion or person):
             raise ValueError(
                 "Motion conversion requires EZVIZ or Yi motion without explicit person alarms"
             )
+        result["bindings"] = [
+            {"event": event, "label": label}
+            for event, label, enabled in (
+                ("motion", "motion", motion),
+                ("person", "person", person),
+                ("motion", "person", convert),
+            )
+            if enabled
+        ]
+        return result
+
+    @property
+    def external(self) -> bool:
+        """Reserve local switches for the native model mode."""
+        return self.mode != "model"
+
+    @property
+    def receives(self) -> bool:
+        return self.mode in ("camera", "hybrid")
+
+    @property
+    def precision(self) -> bool:
+        return self.mode == "hybrid" and self.hybrid == "precision"
+
+    @property
+    def sdk_enabled(self) -> bool:
+        return (
+            (self.receives and self.source == "ezviz")
+            or self.ezviz_ptz
+            or self.ezviz_talk
+        )
+
+    @property
+    def labels(self) -> list[str]:
+        return sorted({b.label for b in self.bindings if b.label != "motion"})
+
+    @property
+    def reports_person(self) -> bool:
+        return "person" in self.labels
+
+    @model_validator(mode="after")
+    def validate_source(self) -> Self:
+        if self.sdk_enabled and self.source not in ("ezviz", "frigate"):
+            raise ValueError("EZVIZ controls require EZVIZ or Frigate detection")
+        if not self.receives and not self.sdk_enabled:
+            return self
+        if self.receives and self.source == "frigate":
+            raise ValueError("Select a camera event provider")
         if self.source == "yi_mqtt":
+            if any(b.event != "motion" for b in self.bindings):
+                raise ValueError("Yi only reports motion")
             prefix = self.topic_prefix
             if (
                 not prefix.strip()
@@ -146,15 +216,24 @@ class CameraEventsConfig(FrigateBaseModel):
         return self
 
 
+def include_labels(camera: "CameraConfig") -> None:
+    settings = camera.camera_events
+    if settings.receives:
+        camera.objects.track = list(
+            dict.fromkeys([*camera.objects.track, *settings.labels])
+        )
+
+
 def configure_camera(camera: "CameraConfig") -> None:
     """Apply camera-only settings to the merged runtime copy, leaving YAML intact."""
     settings = camera.camera_events
     if not settings.external:
         return
     camera.detect.enabled = False
-    camera.motion.enabled = False
-    if settings.reports_person and "person" not in camera.objects.track:
-        camera.objects.track = [*camera.objects.track, "person"]
+    camera.motion.enabled = settings.precision
+    if not settings.receives:
+        return
+    include_labels(camera)
     # Camera alarms have no local motion boxes. Preserve overlapping review
     # segments, including their buffers, under the configured retention days.
     for category in (camera.record.alerts, camera.record.detections):
@@ -166,7 +245,7 @@ def validate_broker(config: "FrigateConfig") -> None:
     prefixes = set()
     for camera in config.cameras.values():
         settings = camera.camera_events
-        if settings.source != "yi_mqtt":
+        if not settings.receives or settings.source != "yi_mqtt":
             continue
         if not config.mqtt.enabled:
             raise ValueError("Yi camera events require MQTT to be enabled")

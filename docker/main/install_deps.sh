@@ -153,7 +153,7 @@ fi
 
 if [[ "${TARGETARCH}" == "arm64" ]]; then
     apt-get -qq install --no-install-recommends --no-install-suggests -y \
-        libva-drm2 mesa-va-drivers radeontop
+        libva-drm2 mesa-va-drivers radeontop libopenal1
 fi
 
 # install vulkan

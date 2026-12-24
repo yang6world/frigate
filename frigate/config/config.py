@@ -42,7 +42,7 @@ from .base import FrigateBaseModel
 from .camera import CameraConfig, CameraLiveConfig
 from .camera.audio import AudioConfig, AudioFilterConfig
 from .camera.birdseye import BirdseyeConfig
-from .camera.camera_events import configure_camera, validate_broker
+from .camera.camera_events import configure_camera, include_labels, validate_broker
 from .camera.detect import DetectConfig
 from .camera.ffmpeg import FfmpegConfig
 from .camera.genai import GenAIConfig, GenAIRoleEnum
@@ -895,6 +895,9 @@ class FrigateConfig(FrigateBaseModel):
             camera_config.audio.filters = dict(
                 sorted(camera_config.audio.filters.items())
             )
+
+            # Include camera-mapped labels before building masks and object filters.
+            include_labels(camera_config)
 
             # Add default filters
             object_keys = camera_config.objects.track

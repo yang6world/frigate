@@ -30,7 +30,7 @@ class TestControls(unittest.IsolatedAsyncioTestCase):
     async def test_exclusive_speaker_and_no_replay(self):
         one, two = Mock(), Mock()
         self.assertFalse(self.controls.start(one))
-        self.controls.attach(self.writer)
+        self.controls.attach(self.writer, 7)
         self.assertTrue(self.controls.start(one))
         self.assertFalse(self.controls.start(two))
         self.controls.audio(two, bytes(640))
@@ -38,16 +38,17 @@ class TestControls(unittest.IsolatedAsyncioTestCase):
         self.controls.audio(one, bytes(640))
         self.controls.stop(one)
         await asyncio.sleep(0)
-        sent = [c.args[0].split()[0] for c in self.writer.write.call_args_list]
+        sent = [c.args[0].split()[1] for c in self.writer.write.call_args_list]
         self.assertEqual(sent, [b"talk", b"pcm", b"hangup"])
         self.controls.start(two)
         self.controls.detach()
+        self.controls.attach(self.writer, 8)
         two.close.assert_called_once()
         await asyncio.sleep(0)
         self.assertEqual(self.writer.write.call_count, 3)
 
     async def test_independent_toggles_and_ptz(self):
-        self.controls.attach(self.writer)
+        self.controls.attach(self.writer, 7)
         self.camera.camera_events.ezviz_talk = False
         self.assertFalse(self.controls.start(Mock()))
         self.assertTrue(self.controls.ptz("move_left"))
@@ -57,7 +58,8 @@ class TestControls(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.controls.ptz("stop"))
         await asyncio.sleep(0)
         self.assertEqual(
-            self.writer.write.call_args_list, [call(b"move_left\n"), call(b"stop\n")]
+            self.writer.write.call_args_list,
+            [call(b"7 move_left\n"), call(b"7 stop\n")],
         )
         self.actions.move("move_left")
         self.actions.move("move_up")
