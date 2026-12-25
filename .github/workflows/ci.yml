@@ -112,7 +112,11 @@ jobs:
             *.cache-to=type=registry,ref=${{ steps.setup.outputs.cache-name }}-jp6,mode=max
   amd64_extra_builds:
     runs-on: ubuntu-22.04
-    name: AMD64 Extra Build
+    name: AMD64 ${{ matrix.target }} Build
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [tensorrt, rocm]
     needs:
       - amd64_build
     steps:
@@ -126,6 +130,7 @@ jobs:
         with:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push TensorRT (x86 GPU)
+        if: matrix.target == 'tensorrt'
         env:
           COMPUTE_LEVEL: "50 60 70 80 90"
         uses: docker/bake-action@v7
@@ -139,6 +144,7 @@ jobs:
             *.cache-from=type=registry,ref=${{ steps.setup.outputs.cache-name }}-tensorrt
             *.cache-to=type=registry,ref=${{ steps.setup.outputs.cache-name }}-tensorrt,mode=max
       - name: AMD/ROCm general build
+        if: matrix.target == 'rocm'
         env:
           HSA_OVERRIDE: 0
         uses: docker/bake-action@v7

@@ -531,6 +531,9 @@ class Dispatcher:
                     camera.enabled = value
                 elif topic == "detect":
                     if camera.camera_events.external is True:
+                        camera.detect.enabled = camera.camera_events.resolve_detection(
+                            camera.detect.enabled, value
+                        )
                         continue
                     camera.detect.enabled = value
                     # detection requires motion, mirror the handler coupling
@@ -549,10 +552,23 @@ class Dispatcher:
 
     def _on_detect_command(self, camera_name: str, payload: str) -> None:
         """Callback for detect topic."""
-        if self.config.cameras[camera_name].camera_events.external is True:
-            self.publish(f"{camera_name}/detect/state", "OFF", retain=True)
+        camera = self.config.cameras[camera_name]
+        if camera.camera_events.external is True:
+            if payload in ("ON", "OFF"):
+                enabled = camera.camera_events.resolve_detection(
+                    camera.detect.enabled, payload == "ON"
+                )
+                if camera.detect.enabled != enabled:
+                    camera.detect.enabled = enabled
+                    self.config_updater.publish_update(
+                        CameraConfigUpdateTopic(CameraConfigUpdateEnum.detect, camera_name),
+                        camera.detect,
+                    )
+                    self._runtime_state.set(camera_name, "detect", enabled)
+            state = "ON" if camera.detect.enabled else "OFF"
+            self.publish(f"{camera_name}/detect/state", state, retain=True)
             return
-        detect_settings = self.config.cameras[camera_name].detect
+        detect_settings = camera.detect
         motion_settings = self.config.cameras[camera_name].motion
 
         if payload == "ON":

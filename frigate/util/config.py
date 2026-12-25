@@ -805,6 +805,8 @@ def apply_section_update(camera_config, section: str, update: dict) -> str | Non
                 update,
                 override=True,
             )
+            if camera_config.camera_events.external is True:
+                merged["enabled"] = camera_config.camera_events.precision
             camera_config.motion = RuntimeMotionConfig(
                 frame_shape=frame_shape, **merged
             )
@@ -841,7 +843,12 @@ def apply_section_update(camera_config, section: str, update: dict) -> str | Non
             # apply detect first so frame_shape reflects the new resolution
             # before we rebuild mask-dependent runtime configs below
             merged = deep_merge(current.model_dump(), update, override=True)
-            camera_config.detect = current.__class__.model_validate(merged)
+            detect = current.__class__.model_validate(merged)
+            if camera_config.camera_events.external is True:
+                detect.enabled = camera_config.camera_events.resolve_detection(
+                    current.enabled, detect.enabled
+                )
+            camera_config.detect = detect
 
             new_frame_shape = camera_config.frame_shape
 

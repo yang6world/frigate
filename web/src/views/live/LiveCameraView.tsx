@@ -1070,7 +1070,7 @@ function FrigateCameraFeatures({
                 detectState == "ON" ? t("detect.disable") : t("detect.enable")
               }
               onClick={() => sendDetect(detectState == "ON" ? "OFF" : "ON")}
-              disabled={!cameraEnabled}
+              disabled={!cameraEnabled || camera.camera_events?.mode === "off"}
             />
             <CameraFeatureToggle
               className="p-2 md:p-0"
@@ -1505,6 +1505,9 @@ function FrigateCameraFeatures({
                 />
                 <FilterSwitch
                   label={t("cameraSettings.objectDetection")}
+                  disabled={
+                    !cameraEnabled || camera.camera_events?.mode === "off"
+                  }
                   isChecked={detectState == "ON"}
                   onCheckedChange={() =>
                     sendDetect(detectState == "ON" ? "OFF" : "ON")

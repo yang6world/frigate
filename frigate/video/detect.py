@@ -293,7 +293,11 @@ def process_frames(
         camera_reporting = camera_config.camera_events.external
         motion_boxes = (
             []
-            if camera_reporting and not camera_config.camera_events.precision
+            if camera_reporting
+            and (
+                not camera_config.camera_events.precision
+                or not camera_config.detect.enabled
+            )
             else motion_detector.detect(frame)
         )
 

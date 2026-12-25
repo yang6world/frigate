@@ -1,8 +1,9 @@
 """Per-camera source selection and runtime configuration."""
 
+import time
 from typing import TYPE_CHECKING, Literal, Self
 
-from pydantic import Field, TypeAdapter, model_validator
+from pydantic import Field, PrivateAttr, TypeAdapter, model_validator
 
 from frigate.camera_events.metadata import valid_key
 from frigate.config.base import FrigateBaseModel
@@ -36,6 +37,9 @@ class CameraTrackingConfig(PtzAutotrackConfig):
 
 class CameraEventsConfig(FrigateBaseModel):
     """Choose a video detection strategy and camera event provider."""
+
+    # Ignore queued reports from before a runtime toggle, even after rapid OFF/ON.
+    _detect_changed: float = PrivateAttr(default=0.0)
 
     mode: Literal["model", "camera", "hybrid", "off"] = Field(
         default_factory=lambda: "model", title="Detection mode"
@@ -175,6 +179,13 @@ class CameraEventsConfig(FrigateBaseModel):
         ]
         return result
 
+    def resolve_detection(self, current: bool, requested: bool) -> bool:
+        """Apply the same mode constraint to profile, UI and MQTT changes."""
+        enabled = self.receives and requested
+        if enabled != current:
+            self._detect_changed = time.monotonic()
+        return enabled
+
     @property
     def external(self) -> bool:
         """Reserve local switches for the native model mode."""
@@ -293,9 +304,9 @@ def configure_camera(camera: "CameraConfig") -> None:
     settings = camera.camera_events
     if not settings.external:
         return
-    camera.detect.enabled = False
     camera.motion.enabled = settings.precision
     if not settings.receives:
+        camera.detect.enabled = False
         return
     include_labels(camera)
     # Camera alarms have no local motion boxes. Preserve overlapping review

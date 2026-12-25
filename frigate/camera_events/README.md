@@ -12,6 +12,14 @@ There is no MQTT command or Home Assistant entity for changing the mode.
 | Hybrid, assisted | Mapped camera alarms only | One scan of the alarm frame if a target box is missing |
 | Off | No camera or local video detection events | None |
 
+The live view and Home Assistant detection switch (`detect/set`) controls
+automatic detection in Model, Camera and Hybrid modes. Set `detect.enabled`
+to true to enable detection at startup. Switching off ends active camera
+alarms and keeps subscriptions connected. Off mode locks the switch off.
+Manual API events are independent of the detection switch. API person
+events publish a retained JPEG on `<prefix>/<camera>/person/snapshot`
+when MQTT snapshots are enabled and no zones are required.
+
 Keep the detect stream for preview and snapshots. None of these choices
 disables FFmpeg, live view, recording, or separately enabled EZVIZ controls.
 Recordings still depend on the configured recording policies. In Off mode

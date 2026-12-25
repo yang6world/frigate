@@ -42,23 +42,72 @@ class TestModes(unittest.TestCase):
         )
 
     def test_modes(self):
-        for mode, strategy, motion, native, alarms in [
+        for mode, strategy, motion, enabled, alarms in [
             ("model", "precision", True, True, False),
-            ("camera", "precision", False, False, True),
-            ("hybrid", "assist", False, False, True),
-            ("hybrid", "precision", True, False, True),
+            ("camera", "precision", False, True, True),
+            ("hybrid", "assist", False, True, True),
+            ("hybrid", "precision", True, True, True),
             ("off", "precision", False, False, False),
         ]:
             with self.subTest(mode=mode, strategy=strategy):
                 self.build(settings(mode, strategy))
                 camera = self.config.cameras["door"]
                 self.assertEqual(camera.motion.enabled, motion)
-                self.assertEqual(camera.detect.enabled, native)
+                self.assertEqual(camera.detect.enabled, enabled)
                 self.assertEqual("door" in self.events.cameras, alarms)
                 self.assertTrue(camera.record.enabled)
                 if not alarms:
                     self.send("vmd", "person", True)
                     self.assertFalse(self.published("events"))
+
+    def test_profile_respects_detection_mode(self):
+        from frigate.config.camera.profile import CameraProfileConfig
+        from frigate.config.profile_manager import SECTION_STATE_TOPICS, ProfileManager
+
+        for mode, strategy in (
+            ("off", "precision"),
+            ("camera", "precision"),
+            ("hybrid", "precision"),
+            ("hybrid", "assist"),
+            ("model", "precision"),
+        ):
+            with self.subTest(mode=mode, strategy=strategy):
+                self.build(settings(mode, strategy))
+                camera = self.config.cameras["door"]
+                manager = ProfileManager(self.config, Mock())
+                for enabled in (False, True):
+                    camera.profiles["test"] = CameraProfileConfig(
+                        detect={"enabled": enabled}, motion={"enabled": enabled}
+                    )
+                    _, error = manager._apply_to_config("test")
+                    self.assertIsNone(error)
+                    expected = enabled and mode != "off"
+                    self.assertEqual(camera.detect.enabled, expected)
+                    self.assertEqual(
+                        SECTION_STATE_TOPICS["detect"][0][1](camera),
+                        "ON" if expected else "OFF",
+                    )
+                    self.assertEqual(
+                        camera.motion.enabled,
+                        enabled if mode == "model" else camera.camera_events.precision,
+                    )
+                manager._apply_to_config(None)
+                self.assertEqual(camera.detect.enabled, mode != "off")
+
+    def test_switch_discards_pending_scans(self):
+        for strategy in ("precision", "assist"):
+            self.build(settings("hybrid", strategy))
+            self.events.scans.request = self.fake_scan
+            self.send("line", "person", True)
+            scan = self.events.scans.pending[0]
+            scan.results["car"] = (0.1, 0.1, 0.4, 0.6)
+            scan.done.set()
+            self.config.cameras["door"].detect.enabled = False
+            self.events.poll()
+            self.assertFalse(self.events.scans.pending)
+            self.assertFalse(self.events.active)
+            self.assertFalse(self.published("door/person/snapshot"))
+            self.assertNotIn(1, self.published("door/car"))
 
     def test_preserve_source_only_mapping_on_mode_change(self):
         updates = {"cameras.door.camera_events.mode": "off"}

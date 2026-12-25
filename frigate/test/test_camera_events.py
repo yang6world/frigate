@@ -64,7 +64,7 @@ class TestSelection(unittest.TestCase):
         native, door = config.cameras["native"], config.cameras["door"]
         self.assertTrue(native.detect.enabled)
         self.assertTrue(native.motion.enabled)
-        self.assertFalse(door.detect.enabled)
+        self.assertTrue(door.detect.enabled)
         self.assertFalse(door.motion.enabled)
         self.assertEqual(door.record.alerts.retain.mode, "all")
         self.assertEqual(door.record.detections.retain.mode, "all")
@@ -152,13 +152,17 @@ class TestSelection(unittest.TestCase):
         dispatcher.config = config_for(HIK)
         dispatcher.publish = Mock()
         dispatcher._runtime_state = Mock()
-        dispatcher._runtime_state.load.return_value = {"door": {"detect": True}}
+        dispatcher.config_updater = Mock()
+        dispatcher._runtime_state.load.return_value = {"door": {"detect": False}}
         dispatcher.reapply_runtime_state_to_config()
+        self.assertFalse(dispatcher.config.cameras["door"].detect.enabled)
         dispatcher._on_motion_command("door", "ON")
         dispatcher._on_detect_command("door", "ON")
         camera = dispatcher.config.cameras["door"]
-        self.assertFalse(camera.detect.enabled)
+        self.assertTrue(camera.detect.enabled)
         self.assertFalse(camera.motion.enabled)
+        dispatcher._runtime_state.set.assert_called_once_with("door", "detect", True)
+        dispatcher.publish.assert_called_with("door/detect/state", "ON", retain=True)
 
 
 class TestLifecycle(unittest.TestCase):
@@ -204,6 +208,60 @@ class TestLifecycle(unittest.TestCase):
 
     def published(self, topic):
         return [c.args[1] for c in self.publish.call_args_list if c.args[0] == topic]
+
+    def test_detection_switch(self):
+        self.build()
+        self.send("line", "person", True)
+        self.send("vmd", "motion", True)
+        camera = self.config.cameras["door"]
+        camera.detect.enabled = False
+        self.send("line", "person", True)
+        self.assertEqual(self.published("door/person"), [1, 0])
+        self.assertEqual(self.published("door/motion"), ["ON", "OFF"])
+        self.assertFalse(self.processor.ongoing_manual_events)
+        camera.camera_events._detect_changed = 102
+        camera.detect.enabled = True
+        self.send("line", "person", True, 101)
+        self.assertEqual(len(self.published("door/person/snapshot")), 1)
+        self.send("line", "person", True, 103)
+        self.assertEqual(self.published("door/person"), [1, 0, 1])
+
+    def test_api_accepts_disabled_detection(self):
+        from frigate.api.event import create_event
+
+        self.build()
+        self.config.cameras["door"].detect.enabled = False
+        request = Mock()
+        request.app.frigate_config = self.config
+        response = create_event(request, "door", "person")
+        self.assertEqual(response.status_code, 200)
+        request.app.event_metadata_updater.publish.assert_called_once()
+
+    def test_api_person_snapshot(self):
+        self.build()
+        camera = self.config.cameras["door"]
+        camera.detect.enabled = False
+        camera.mqtt.height = 180
+        payload = (100, "door", "person", "manual", True, None, None, 5, "api", {}, 0)
+        topic = "door/person/snapshot"
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("frigate.const.CLIPS_DIR", directory):
+                path = Path(directory) / "door-manual-clean.webp"
+                cv2.imwrite(str(path), np.full((360, 640, 3), 120, np.uint8))
+                for enabled in (False, True):
+                    camera.detect.enabled = enabled
+                    self.processor.create_manual_event(payload)
+                    image = self.published(topic)[-1]
+                    self.publish.assert_called_with(topic, image, retain=True)
+                    decoded = cv2.imdecode(np.frombuffer(image, np.uint8), 1)
+                    self.assertEqual(decoded.shape[:2], (180, 320))
+                self.assertEqual(self.processor.event_sender.publish.call_count, 2)
+                camera.mqtt.required_zones = ["front"]
+                self.processor.create_manual_event(payload)
+                camera.mqtt.required_zones = []
+                camera.mqtt.enabled = False
+                self.processor.create_manual_event(payload)
+                self.assertEqual(len(self.published(topic)), 2)
 
     def test_person_and_motion_independent(self):
         self.build()

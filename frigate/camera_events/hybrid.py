@@ -82,7 +82,7 @@ class Scanner(threading.Thread):
                     if request.expires <= time.monotonic():
                         continue
                     camera = processor.config.cameras.get(self.camera)
-                    if not camera or not camera.enabled:
+                    if not camera or not camera.enabled or not camera.detect.enabled:
                         continue
                     if detector is None:
                         detector = RemoteObjectDetector(
@@ -142,6 +142,17 @@ class HybridScans:
             now + self.processor.config.cameras[camera].camera_events.inference_interval
         )
         return scan
+
+    def cancel(self, camera: str) -> None:
+        self.pending = [scan for scan in self.pending if scan.camera != camera]
+        self.next_motion.pop(camera, None)
+        self.last_frame.pop(camera, None)
+        worker = self.workers.get(camera)
+        if worker:
+            try:
+                worker.requests.get_nowait()
+            except queue.Empty:
+                pass
 
     def ready(self, disabled):
         now = time.monotonic()

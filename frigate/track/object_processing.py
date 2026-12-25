@@ -548,10 +548,15 @@ class TrackedObjectProcessor(threading.Thread):
         ) = payload
 
         if saved_snapshot is None:
-            self.camera_states[camera_name].save_manual_event_image(
-                None, event_id, label, draw
-            )
+            state = self.camera_states[camera_name]
+            state.save_manual_event_image(None, event_id, label, draw)
             saved_snapshot = True
+            if (
+                source_type == "api"
+                and label == "person"
+                and state.current_frame_time > 0
+            ):
+                self.camera_events.publish_api_snapshot(camera_name, event_id)
         end_time = frame_time + duration if duration is not None else None
         start_time = (
             frame_time - self.config.cameras[camera_name].record.event_pre_capture

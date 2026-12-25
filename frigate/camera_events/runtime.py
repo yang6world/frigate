@@ -7,6 +7,7 @@ import queue
 import secrets
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
@@ -72,6 +73,7 @@ class CameraEvents:
         self.yi_limit: dict[str, float] = {}
         self.yi_stale: set[str] = set()
         self.disabled: set[str] = set()
+        self.switch_times: dict[str, float] = {}
         self.latest: dict[tuple[str, str], str] = {}
 
     async def capabilities(self, camera: str) -> dict:
@@ -146,17 +148,38 @@ class CameraEvents:
             for callback in state.callbacks["camera_activity"]:
                 callback(camera, self.activity(camera))
 
-    def _publish_snapshot(
-        self, camera: str, label: str, frame: np.ndarray, box: Box | None = None
+    def publish_api_snapshot(self, camera: str, event_id: str) -> None:
+        from frigate.const import CLIPS_DIR
+
+        try:
+            path = Path(CLIPS_DIR) / f"{camera}-{event_id}-clean.webp"
+            self.publish_snapshot(camera, "person", path)
+        except Exception:
+            logger.exception("Failed to publish API person snapshot %s", event_id)
+
+    def publish_snapshot(
+        self,
+        camera: str,
+        label: str,
+        frame: np.ndarray | Path,
+        box: Box | None = None,
     ) -> None:
         """Keep the clean image separate from optional MQTT annotations."""
         config = self.processor.config
         mqtt = config.cameras[camera].mqtt
-        # Camera reports have no coordinates to satisfy a zone restriction.
         if not config.mqtt.enabled or not mqtt.enabled or mqtt.required_zones:
             return
 
         try:
+            # Manual API events use their saved image independently of detect/set.
+            if isinstance(frame, Path):
+                if not frame.is_file():
+                    return
+                frame = cv2.imread(str(frame))
+                if frame is None:
+                    return
+            elif not config.cameras[camera].detect.enabled:
+                return
             if mqtt.height > 0:
                 width = max(1, int(frame.shape[1] * mqtt.height / frame.shape[0]))
                 frame = cv2.resize(
@@ -193,6 +216,7 @@ class CameraEvents:
         if (
             camera not in self.cameras
             or camera in self.disabled
+            or not self.processor.config.cameras[camera].detect.enabled
             or time.monotonic() < self.scans.next_motion.get(camera, 0)
         ):
             return
@@ -209,7 +233,7 @@ class CameraEvents:
         camera = scan.camera
         for label, event_id in scan.snapshots.items():
             if self.latest.get((camera, label)) == event_id:
-                self._publish_snapshot(
+                self.publish_snapshot(
                     camera, label, scan.frame, scan.results.get(label)
                 )
         if self.cameras[camera].precision:
@@ -250,7 +274,7 @@ class CameraEvents:
                     if scan and not box:
                         scan.snapshots[label] = event_id
                     else:
-                        self._publish_snapshot(camera, label, frame, box)
+                        self.publish_snapshot(camera, label, frame, box)
 
         self.processor.create_manual_event(
             (
@@ -322,6 +346,13 @@ class CameraEvents:
         if name not in self.cameras:
             return
         settings = self.cameras[name]
+        config = self.processor.config.cameras.get(name)
+        if (
+            not config
+            or not config.detect.enabled
+            or report.clock < settings._detect_changed
+        ):
+            return
         if rule == "__lost":
             for (camera, _), alarm in self.active.items():
                 if camera == name:
@@ -419,9 +450,22 @@ class CameraEvents:
         self.debug.expire()
         for name in self.cameras:
             config = self.processor.config.cameras.get(name)
+            changed = self.cameras[name]._detect_changed
+            if changed != self.switch_times.get(name, 0) or (
+                config and not config.detect.enabled and name not in self.disabled
+            ):
+                self.switch_times[name] = changed
+                self.yi_state.pop(name, None)
+                self.yi_limit.pop(name, None)
+                self.yi_stale.add(name)
+                self.scans.cancel(name)
+                for key in list(self.active):
+                    if key[0] == name:
+                        self._end(key, time.time())
             if (
                 not config
                 or not config.enabled
+                or not config.detect.enabled
                 or name not in self.processor.camera_states
             ):
                 self.disabled.add(name)
