@@ -6,11 +6,12 @@ export function CameraEventFields(props: ObjectFieldTemplateProps) {
     mode = "model",
     hybrid = "precision",
     source = "frigate",
-    ezviz_ptz: ptz,
+    ptz,
+    ezviz_ptz: legacy,
     ezviz_talk: talk,
     ezviz_local: local,
   } = props.formData ?? {};
-  const visible = new Set(["mode"]);
+  const visible = new Set(["mode", "source"]);
   const receiving = mode === "camera" || mode === "hybrid";
   if (mode === "hybrid") {
     visible.add("hybrid");
@@ -28,15 +29,29 @@ export function CameraEventFields(props: ObjectFieldTemplateProps) {
     if (["hikvision", "onvif"].includes(source)) visible.add("https");
     if (source !== "frigate") visible.add("bindings");
   }
-  const sdk = (source === "ezviz" && receiving) || ptz || talk;
-  if (source === "frigate" || source === "ezviz" || ptz || talk || !receiving) {
-    visible.add("ezviz_ptz");
-    visible.add("ezviz_talk");
+  const sdk = source === "hcnetsdk" || source === "ezviz";
+  if (legacy || source === "frigate") visible.add("ezviz_ptz");
+  if (sdk || source === "frigate" || talk) visible.add("ezviz_talk");
+  if (ptz || (!legacy && (sdk || source === "hikvision" || source === "onvif")))
+    visible.add("ptz");
+  if (ptz && source !== "onvif") {
+    if (source !== "ezviz") visible.add("ptz_speed");
+    visible.add("ptz_zoom");
+    visible.add("ptz_focus");
   }
-  if (sdk || (receiving && ["hikvision", "onvif"].includes(source))) {
+  if ((ptz && mode === "model") || props.formData?.autotracking?.enabled)
+    visible.add("autotracking");
+  if (
+    ptz ||
+    legacy ||
+    talk ||
+    (receiving && (sdk || source === "hikvision" || source === "onvif"))
+  ) {
     ["host", "port", "password"].forEach((key) => visible.add(key));
-    if (sdk) visible.add("ezviz_local");
-    if (!sdk || !local) visible.add("user");
+    if (sdk || source === "frigate") visible.add("ezviz_local");
+    if ((!sdk && source !== "frigate") || !local) visible.add("user");
+    if (source === "hikvision" || source === "onvif") visible.add("https");
+    if (source === "hikvision" || sdk) visible.add("channel");
   }
 
   return (

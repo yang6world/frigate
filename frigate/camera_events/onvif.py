@@ -7,7 +7,7 @@ import os
 import time
 import uuid
 import xml.etree.ElementTree as ET
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import aiohttp
 from yarl import URL
@@ -29,6 +29,7 @@ PROFILE = (
     "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0"
 )
 ACTIONS = {
+    "GetSystemDateAndTime": (DEVICE, DEVICE + "/GetSystemDateAndTime"),
     "GetCapabilities": (DEVICE, DEVICE + "/GetCapabilities"),
     "GetEventProperties": (EVENT, EVENT + "/EventPortType/GetEventPropertiesRequest"),
     "CreatePullPointSubscription": (
@@ -217,6 +218,7 @@ class PullPoint:
             port=settings.port or None,
         )
         self.refs = []
+        self.offset = timedelta()
 
     def endpoint(self, address: str) -> URL:
         # Never send credentials to a host selected by the camera.
@@ -246,10 +248,15 @@ class PullPoint:
         for ref in self.refs:
             ref.set(f"{{{ADDR}}}IsReferenceParameter", "true")
             header.append(ref)
+        if operation != "GetSystemDateAndTime":
+            self.authorize(header)
+        return await self.send(url, envelope, namespace, operation, action, args)
+
+    def authorize(self, header):
         security = element(header, WSSE, "Security")
         token = element(security, WSSE, "UsernameToken")
         nonce = os.urandom(16)
-        created = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        created = (datetime.now(UTC) + self.offset).strftime("%Y-%m-%dT%H:%M:%SZ")
         digest = hashlib.sha1(
             nonce + created.encode() + self.settings.password.encode()
         ).digest()
@@ -262,6 +269,8 @@ class PullPoint:
             "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary",
         )
         element(token, WSU, "Created", created)
+
+    async def send(self, url, envelope, namespace, operation, action, args):
         body = element(element(envelope, SOAP, "Body"), namespace, operation)
         for key, value in args.items():
             element(body, namespace, key, value)
@@ -286,6 +295,26 @@ class PullPoint:
             return root
 
     async def service(self):
+        # Sign WS-Security messages using device time without changing either clock.
+        try:
+            reply = await asyncio.wait_for(
+                self.call(
+                    self.base.with_path("/onvif/device_service"), "GetSystemDateAndTime"
+                ),
+                3,
+            )
+            utc = reply.find(".//{*}UTCDateTime")
+            if utc is not None:
+                stamp = datetime(
+                    *(
+                        int(utc.findtext(".//{*}" + key, ""))
+                        for key in ("Year", "Month", "Day", "Hour", "Minute", "Second")
+                    ),
+                    tzinfo=UTC,
+                )
+                self.offset = stamp - datetime.now(UTC)
+        except (ValueError, OSError, aiohttp.ClientError, OverflowError):
+            pass
         root = await self.call(
             self.base.with_path("/onvif/device_service"),
             "GetCapabilities",

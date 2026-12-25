@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import logging
 import multiprocessing as mp
@@ -667,6 +668,17 @@ class FrigateApp:
             self.audio_process.terminate()
             self.audio_process.join()
 
+        if getattr(self, "dispatcher", None) and self.onvif_controller:
+            for control in self.dispatcher.native_ptz.values():
+                if control.current:
+                    try:
+                        asyncio.run_coroutine_threadsafe(
+                            control.command("stop"), self.onvif_controller.loop
+                        ).result(timeout=5)
+                    except TimeoutError:
+                        logger.warning(
+                            "PTZ shutdown timed out for %s", control.camera.name
+                        )
         # stop the onvif controller
         if self.onvif_controller:
             self.onvif_controller.close()

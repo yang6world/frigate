@@ -1,5 +1,6 @@
 """Handle communication between Frigate and other applications."""
 
+import asyncio
 import datetime
 import json
 import logging
@@ -39,6 +40,7 @@ from frigate.const import (
     UPSERT_REVIEW_SEGMENT,
 )
 from frigate.models import Event, Previews, Recordings, ReviewSegment
+from frigate.ptz.native import native_controllers
 from frigate.ptz.onvif import OnvifCommandEnum, OnvifController
 from frigate.types import ModelStatusTypesEnum, TrackedObjectUpdateTypesEnum
 from frigate.util.object import get_camera_regions_grid
@@ -105,6 +107,7 @@ class Dispatcher:
             for name, camera in config.cameras.items()
             if camera.enabled_in_config and camera.camera_events.sdk_enabled
         }
+        self.native_ptz = native_controllers(config, self.sdk_controls)
         for comm in self.comms:
             if hasattr(comm, "sdk_controls"):
                 comm.sdk_controls = self.sdk_controls
@@ -860,7 +863,14 @@ class Dispatcher:
                 payload.decode("utf-8") if isinstance(payload, bytes) else payload
             ).lower()
 
-            if self.config.cameras[camera_name].camera_events.ezviz_ptz:
+            settings = self.config.cameras[camera_name].camera_events
+            if settings.ptz and settings.control_provider != "onvif":
+                if controller := self.native_ptz.get(camera_name):
+                    asyncio.run_coroutine_threadsafe(
+                        controller.dispatch(preset), self.onvif.loop
+                    )
+                return
+            if settings.ezviz_ptz:
                 controls = self.sdk_controls.get(camera_name)
                 if not controls or not controls.ptz(preset):
                     logger.warning("SDK PTZ unavailable for %s", camera_name)

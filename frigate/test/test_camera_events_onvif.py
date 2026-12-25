@@ -56,6 +56,14 @@ class TestOnvif(unittest.IsolatedAsyncioTestCase):
             envelope = parse_xml(await request.read())
             op = local_name(envelope.find("{*}Body")[0].tag)
             calls.append(op)
+            if op == "GetSystemDateAndTime":
+                self.assertIsNone(envelope.find(".//{*}UsernameToken"))
+                return web.Response(
+                    text="<Envelope><UTCDateTime><Date><Year>2024</Year><Month>4</Month><Day>23</Day></Date><Time><Hour>10</Hour><Minute>22</Minute><Second>15</Second></Time></UTCDateTime></Envelope>"
+                )
+            self.assertTrue(
+                envelope.findtext(".//{*}Created").startswith("2024-04-23T10:22:")
+            )
             self.assertIsNotNone(envelope.find(".//{*}UsernameToken"))
             self.assertNotEqual(envelope.findtext(".//{*}Password"), "example")
             if op in ("PullMessages", "Renew", "Unsubscribe"):
@@ -101,8 +109,10 @@ class TestOnvif(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 calls,
                 [
+                    "GetSystemDateAndTime",
                     "GetCapabilities",
                     "GetEventProperties",
+                    "GetSystemDateAndTime",
                     "GetCapabilities",
                     "CreatePullPointSubscription",
                     "SetSynchronizationPoint",

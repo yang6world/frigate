@@ -299,6 +299,7 @@ class MqttClient(Communicator):
             if (
                 self.config.cameras[name].onvif.host
                 or self.config.cameras[name].camera_events.ezviz_ptz
+                or self.config.cameras[name].camera_events.ptz
             ):
                 self.client.message_callback_add(
                     f"{self.mqtt_config.topic_prefix}/{name}/ptz",

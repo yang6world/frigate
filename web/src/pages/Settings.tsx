@@ -63,6 +63,10 @@ import { useInitialCameraState } from "@/api/ws";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { useTranslation } from "react-i18next";
 import { useAllCameraOverrides } from "@/hooks/use-config-override";
+import {
+  useCameraEventSettings,
+  refreshCameraEventSettings,
+} from "@/hooks/use-camera-event-settings";
 import TriggerView from "@/views/settings/TriggerView";
 import { CameraNameLabel } from "@/components/camera/FriendlyNameLabel";
 import {
@@ -752,6 +756,13 @@ export default function Settings() {
   const { send: sendRestart } = useRestart();
   const { data: fullSchema } = useSWR<RJSFSchema>("config/schema.json");
 
+  const editingEvents = Object.keys(pendingDataBySection).some((key) =>
+    key.endsWith("::camera_events"),
+  );
+  const { baseline: saveConfig } = useCameraEventSettings(
+    isAdmin && editingEvents,
+    config,
+  );
   const hasPendingChanges = Object.keys(pendingDataBySection).length > 0;
   const hasPendingValidationErrors = useMemo(
     () =>
@@ -769,7 +780,7 @@ export default function Settings() {
         const payload = prepareSectionSavePayload({
           pendingDataKey,
           pendingData,
-          config,
+          config: saveConfig ?? config,
           fullSchema,
         });
 
@@ -842,6 +853,7 @@ export default function Settings() {
     });
   }, [
     config,
+    saveConfig,
     fullSchema,
     pendingDataBySection,
     profileFriendlyNames,
@@ -1082,7 +1094,7 @@ export default function Settings() {
         const payload = prepareSectionSavePayload({
           pendingDataKey: key,
           pendingData,
-          config,
+          config: saveConfig ?? config,
           fullSchema,
         });
 
@@ -1121,6 +1133,8 @@ export default function Settings() {
     // Refresh config from server once — must complete before clearing the
     // pending entries so consumers don't observe a moment where pending is
     // empty AND config is still stale
+    if (savedKeys.some((key) => key.endsWith("::camera_events")))
+      await refreshCameraEventSettings();
     await mutate("config");
     mutate("config/raw_paths");
 
@@ -1197,6 +1211,7 @@ export default function Settings() {
     setIsSavingAll(false);
   }, [
     config,
+    saveConfig,
     fullSchema,
     hasPendingChanges,
     hasPendingValidationErrors,

@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 from filelock import FileLock, Timeout
 from onvif import ONVIFCamera, ONVIFError
-from ruamel.yaml import YAML
+from ruamel.yaml import YAML, YAMLError
 from zeep.exceptions import Fault, TransportError
 from zeep.transports import AsyncTransport
 
@@ -26,7 +26,7 @@ from frigate.api.auth import (
     require_go2rtc_stream_access,
     require_role,
 )
-from frigate.api.config_util import swap_runtime_config
+from frigate.api.config_util import camera_event_settings, swap_runtime_config
 from frigate.api.defs.request.app_body import CameraSetBody
 from frigate.api.defs.tags import Tags
 from frigate.config import FrigateConfig
@@ -1156,6 +1156,26 @@ async def onvif_probe(
                     await onvif_camera.close()
             except Exception as e:
                 logger.debug(f"Error closing ONVIF camera session: {e}")
+
+
+@router.get(
+    "/cameras/events/settings",
+    dependencies=[Depends(require_role(["admin"]))],
+    summary="Read saved camera event settings and provider readiness",
+)
+def saved_camera_events(request: Request):
+    path = find_config_file()
+    try:
+        with FileLock(f"{path}.lock", timeout=5):
+            with open(path) as stream:
+                document = YAML().load(stream)
+        result = camera_event_settings(
+            document, request.app.detected_frames_processor.camera_events
+        )
+    except (OSError, Timeout, ValueError, YAMLError, AttributeError, TypeError):
+        # Parser errors can include credentials or raw camera URLs.
+        return JSONResponse({"message": "Cannot read camera settings"}, status_code=503)
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.post(

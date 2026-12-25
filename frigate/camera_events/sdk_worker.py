@@ -32,6 +32,7 @@ class Device:
     person: bool
     ffmpeg: str
     channel: int = 1
+    speed: int = 0
 
 
 class Channel:
@@ -145,8 +146,10 @@ class Worker:
                     self.native,
                     session,
                     device.ffmpeg,
-                    lambda event: self.emit(name, event),
+                    lambda event, *args: self.emit(name, event, *args),
                 )
+                actions.channel = device.channel
+                actions.speed = device.speed
                 with self.lock:
                     if self.stopping.is_set():
                         return

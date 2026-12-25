@@ -30,6 +30,10 @@ import { CameraOverridesBadge } from "./CameraOverridesBadge";
 import { GlobalOverridesBadge } from "./GlobalOverridesBadge";
 import { ProfileOverridesBadge } from "./ProfileOverridesBadge";
 import { useSectionSchema } from "@/hooks/use-config-schema";
+import {
+  useCameraEventSettings,
+  refreshCameraEventSettings,
+} from "@/hooks/use-camera-event-settings";
 import type { FrigateConfig } from "@/types/frigateConfig";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -307,6 +311,15 @@ export function ConfigSection({
   const { data: config, mutate: refreshConfig } =
     useSWR<FrigateConfig>("config");
 
+  const eventSection =
+    sectionPath === "camera_events" &&
+    effectiveLevel === "camera" &&
+    !!cameraName &&
+    !profileName;
+  const savedEvents = useCameraEventSettings(eventSection, config);
+  const eventState =
+    eventSection && cameraName ? savedEvents.data?.[cameraName] : undefined;
+
   // Get section schema using cached hook
   const sectionSchema = useSectionSchema(sectionPath, effectiveLevel);
 
@@ -361,6 +374,7 @@ export function ConfigSection({
   // When editing a profile, we merge the base value with profile overrides.
   const rawSectionValue = useMemo(() => {
     if (!config) return undefined;
+    if (eventState) return eventState.settings;
 
     if (effectiveLevel === "camera" && cameraName) {
       // Base value: prefer base_config (pre-profile) over effective value
@@ -386,7 +400,14 @@ export function ConfigSection({
     }
 
     return get(config, sectionPath);
-  }, [config, cameraName, sectionPath, effectiveLevel, profileName]);
+  }, [
+    config,
+    cameraName,
+    sectionPath,
+    effectiveLevel,
+    profileName,
+    eventState,
+  ]);
 
   const rawFormData = useMemo<ConfigSectionData>(() => {
     if (!config) return {};
@@ -762,6 +783,7 @@ export function ConfigSection({
         );
       }
 
+      if (eventSection) await refreshCameraEventSettings();
       await refreshConfig();
       swrMutate("config/raw_paths");
       setPendingData(null);
@@ -807,6 +829,7 @@ export function ConfigSection({
     }
   }, [
     sectionPath,
+    eventSection,
     effectiveSectionPath,
     profileName,
     pendingData,
@@ -855,6 +878,7 @@ export function ConfigSection({
         }),
       );
 
+      if (eventSection) await refreshCameraEventSettings();
       setPendingData(null);
       setExtraHasChanges(false);
       refreshConfig();
@@ -870,6 +894,7 @@ export function ConfigSection({
     }
   }, [
     effectiveSectionPath,
+    eventSection,
     effectiveLevel,
     cameraName,
     requiresRestart,
@@ -992,12 +1017,27 @@ export function ConfigSection({
     ? t(`${sectionPath}.description`, { ns: configNamespace })
     : undefined;
 
-  if (!sectionSchema || !config) {
+  if (
+    eventSection &&
+    (savedEvents.error || (savedEvents.data && !eventState))
+  ) {
+    return (
+      <p role="alert">
+        {t("cameraMapping.loadError", { ns: "views/settings" })}
+      </p>
+    );
+  }
+  if (!sectionSchema || !config || (eventSection && !eventState)) {
     return <ActivityIndicator />;
   }
 
   const sectionContent = (
     <div className="space-y-6">
+      {eventState?.pending && (
+        <p role="status" className="rounded-md border p-3 text-sm">
+          {t("cameraMapping.pending", { ns: "views/settings" })}
+        </p>
+      )}
       <ConfigMessageBanner messages={activeMessages} />
       <FieldMessagesContext.Provider value={activeFieldMessages}>
         <LiveFormDataContext.Provider
@@ -1031,6 +1071,7 @@ export function ConfigSection({
               overrides: uiOverrides as JsonValue | undefined,
               formData: currentFormData as ConfigSectionData,
               baselineFormData: effectiveBaselineFormData as ConfigSectionData,
+              eventProviderReady: eventState?.ready,
               pendingDataBySection,
               onPendingDataChange,
               onFormDataChange: (data: ConfigSectionData) => handleChange(data),

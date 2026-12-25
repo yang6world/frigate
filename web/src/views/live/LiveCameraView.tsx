@@ -189,8 +189,10 @@ export default function LiveCameraView({
     },
   );
 
-  const { twoWayAudio, audioOutput: supportsAudioOutput } =
-    useMemo(() => detectCameraAudioFeatures(cameraMetadata), [cameraMetadata]);
+  const { twoWayAudio, audioOutput: supportsAudioOutput } = useMemo(
+    () => detectCameraAudioFeatures(cameraMetadata),
+    [cameraMetadata],
+  );
   const sdkTalk = camera.camera_events?.ezviz_talk === true;
   const supports2WayTalk = sdkTalk || twoWayAudio;
 
@@ -810,7 +812,9 @@ export default function LiveCameraView({
           </TransformComponent>
         )}
       </div>
-      {(camera.camera_events?.ezviz_ptz || camera.onvif.host != "") && (
+      {(camera.camera_events?.ptz ||
+        camera.camera_events?.ezviz_ptz ||
+        camera.onvif.host != "") && (
         <div className="flex flex-col items-center justify-center">
           <PtzControlPanel
             className={debug && isMobile ? "bottom-auto top-[25%]" : ""}

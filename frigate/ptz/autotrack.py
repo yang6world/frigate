@@ -34,6 +34,7 @@ from frigate.const import (
     AUTOTRACKING_ZOOM_OUT_HYSTERESIS,
 )
 from frigate.ptz.onvif import OnvifController
+from frigate.ptz.tracking import TrackingControl
 from frigate.track.tracked_object import TrackedObject
 from frigate.util.builtin import update_yaml_file_bulk
 from frigate.util.config import find_config_file
@@ -231,7 +232,12 @@ class PtzAutoTracker:
         stop_event: MpEvent,
     ) -> None:
         self.config = config
-        self.onvif = onvif
+        self.native_ptz = getattr(dispatcher, "native_ptz", {})
+        self.onvif = (
+            TrackingControl(onvif, self.native_ptz, ptz_metrics)
+            if self.native_ptz
+            else onvif
+        )
         self.ptz_metrics = ptz_metrics
         self.dispatcher = dispatcher
         self.stop_event = stop_event
@@ -274,8 +280,9 @@ class PtzAutoTracker:
                 future = asyncio.run_coroutine_threadsafe(
                     self._autotracker_setup(camera_config, camera), self.onvif.loop
                 )
-                # Wait for the coroutine to complete
-                future.result()
+                # SDK startup needs the event supervisor, started after this constructor.
+                if camera not in self.native_ptz:
+                    future.result()
 
     def check_for_updates(self) -> None:
         """Apply camera config updates and mirror autotracking state to ptz metrics.
@@ -336,7 +343,7 @@ class PtzAutoTracker:
         if not self.onvif.cams[camera]["init"]:
             if not await self.onvif._init_onvif(camera):
                 logger.warning(
-                    f"Disabling autotracking for {camera}: Unable to initialize onvif"
+                    f"Disabling autotracking for {camera}: Unable to initialize PTZ"
                 )
                 camera_config.onvif.autotracking.enabled = False
                 self.ptz_metrics[camera].autotracker_enabled.value = False
@@ -367,6 +374,8 @@ class PtzAutoTracker:
 
         if self.onvif.cams[camera]["init"]:
             await self.onvif.get_camera_status(camera)
+            if camera in self.native_ptz and not self.onvif.cams[camera]["init"]:
+                return
 
             # movement queue with asyncio on OnvifController loop
             asyncio.run_coroutine_threadsafe(
@@ -419,10 +428,15 @@ class PtzAutoTracker:
             f"{camera}: Writing new config with autotracker motion coefficients: {self.config.cameras[camera].onvif.autotracking.movement_weights}"
         )
 
+        section = (
+            "camera_events"
+            if self.config.cameras[camera].camera_events.ptz
+            else "onvif"
+        )
         update_yaml_file_bulk(
             config_file,
             {
-                f"cameras.{camera}.onvif.autotracking.movement_weights": self.config.cameras[
+                f"cameras.{camera}.{section}.autotracking.movement_weights": self.config.cameras[
                     camera
                 ].onvif.autotracking.movement_weights
             },
@@ -563,6 +577,9 @@ class PtzAutoTracker:
             await self.onvif.get_camera_status(camera)
 
         for step in range(num_steps):
+            if camera in self.native_ptz and not self.onvif.cams[camera]["init"]:
+                self.calibrating[camera] = False
+                return
             pan = step_sizes[step]
             tilt = step_sizes[step]
 
@@ -1406,6 +1423,8 @@ class PtzAutoTracker:
 
         if camera_config.onvif.autotracking.enabled:
             if not self.autotracker_init.get(camera):
+                if camera in self.native_ptz:
+                    return
                 future = asyncio.run_coroutine_threadsafe(
                     self._autotracker_setup(camera_config, camera), self.onvif.loop
                 )
@@ -1510,7 +1529,7 @@ class PtzAutoTracker:
     def end_object(self, camera, obj):
         if self.config.cameras[camera].onvif.autotracking.enabled:
             if (
-                self.tracked_object[camera] is not None
+                self.tracked_object.get(camera) is not None
                 and obj.obj_data["id"] == self.tracked_object[camera].obj_data["id"]
             ):
                 logger.debug(

@@ -42,7 +42,12 @@ from .base import FrigateBaseModel
 from .camera import CameraConfig, CameraLiveConfig
 from .camera.audio import AudioConfig, AudioFilterConfig
 from .camera.birdseye import BirdseyeConfig
-from .camera.camera_events import configure_camera, include_labels, validate_broker
+from .camera.camera_events import (
+    configure_camera,
+    configure_ptz,
+    include_labels,
+    validate_broker,
+)
 from .camera.detect import DetectConfig
 from .camera.ffmpeg import FfmpegConfig
 from .camera.genai import GenAIConfig, GenAIRoleEnum
@@ -868,6 +873,7 @@ class FrigateConfig(FrigateBaseModel):
             camera_config.notifications.enabled_in_config = (
                 camera_config.notifications.enabled
             )
+            configure_ptz(camera_config)
             camera_config.onvif.autotracking.enabled_in_config = (
                 camera_config.onvif.autotracking.enabled
             )

@@ -2,14 +2,14 @@
     "label": "摄像头配置",
     "camera_events": {
         "label": "相机事件",
-        "description": "保存并重启后生效。关闭检测时仍可预览和按原录像设置录像。",
+        "description": "关闭检测不影响预览和录像。",
         "mode": {
             "label": "检测方式",
-            "description": "模型沿用 Frigate 原生检测。摄像机模式仅处理关联的报警。混合模式按需调用模型。"
+            "description": "摄像机模式仅处理已关联的事件。混合模式按需调用模型。"
         },
         "hybrid": {
             "label": "混合策略",
-            "description": "高精度允许相机或模型独立触发，同类事件合并。辅助只在相机报警缺少目标框时让模型补框，最多等 1 秒。"
+            "description": "高精度合并相机或模型触发的同类事件。辅助仅用模型补框，最多等待 1 秒。"
         },
         "inference_interval": {
             "label": "运动推理最小间隔（秒）",
@@ -17,11 +17,11 @@
         },
         "source": {
             "label": "相机协议",
-            "description": "首次使用请先保存协议和连接信息，重启后读取能力并关联事件。"
+            "description": "云台和事件共用此协议。"
         },
         "onvif_source": {
             "label": "ONVIF 视频源令牌",
-            "description": "可选。多通道设备可指定只接收该视频源的通知。"
+            "description": "仅接收指定视频源的事件。"
         },
         "bindings": {
             "label": "事件关联"
@@ -32,31 +32,88 @@
         },
         "person": {
             "label": "人体",
-            "description": "接收海康或萤石明确标记为人体的报警。若设备不支持，可关闭此项并选择画面变动。"
+            "description": "仅接收设备识别的人体报警。"
         },
         "motion_as_person": {
             "label": "画面变动同时触发人体报警",
-            "description": "适用于不支持人体识别的萤石或小蚁。保留运动状态及事件，另生成一条人体事件。任何画面变化都可能触发人体占用。"
+            "description": "保留运动事件。任何画面变动都可能触发人体占用。"
+        },
+        "ptz": {
+            "label": "启用云台控制",
+            "description": "使用相机协议的登录凭据。"
+        },
+        "ptz_speed": {
+            "label": "云台速度（1–7）"
+        },
+        "ptz_zoom": {
+            "label": "设备未声明变焦时仍显示变焦按钮"
+        },
+        "ptz_focus": {
+            "label": "设备未声明聚焦时仍显示聚焦按钮"
+        },
+        "autotracking": {
+            "label": "自动追踪",
+            "description": "仅支持模型模式。海康设备需支持 3D 定位和运动状态查询，并关闭追踪变焦。",
+            "enabled": {
+                "label": "开启自动追踪",
+                "description": "云台跟随选定目标。"
+            },
+            "calibrate_on_startup": {
+                "label": "启动时校准",
+                "description": "测量云台速度并更新移动权重。"
+            },
+            "zooming": {
+                "label": "变焦模式",
+                "description": "控制变焦行为：disabled（仅平移/倾斜）、absolute（最兼容）或 relative（同时平移/倾斜/变焦）。"
+            },
+            "zoom_factor": {
+                "label": "变焦因子",
+                "description": "范围 0.1–0.75。值越大，视野越窄，越容易丢失目标。"
+            },
+            "track": {
+                "label": "追踪目标",
+                "description": "应触发自动追踪的目标类型列表。"
+            },
+            "required_zones": {
+                "label": "必需区域",
+                "description": "目标进入任一区域后开始追踪。"
+            },
+            "return_preset": {
+                "label": "返回预设",
+                "description": "追踪结束后返回的预置位名称或编号。"
+            },
+            "timeout": {
+                "label": "返回超时",
+                "description": "目标丢失后返回预置位的等待秒数。"
+            },
+            "movement_weights": {
+                "label": "移动权重",
+                "description": "校准时自动生成，请勿手动修改。"
+            },
+            "enabled_in_config": {
+                "label": "原始自动追踪状态",
+                "description": "用于追踪配置中是否启用自动追踪的内部字段。"
+            }
         },
         "ezviz_ptz": {
             "label": "萤石 SDK 云台",
-            "description": "通过 SDK 控制上下左右。使用 Frigate 模型时也可单独启用。"
+            "description": "模型模式下也可控制云台。"
         },
         "ezviz_talk": {
             "label": "萤石 SDK 双向通话",
-            "description": "通过 SDK 将麦克风声音发到摄像头，收音使用直播流。需要 HTTPS，支持 AAC 和 G.711。"
+            "description": "需使用 HTTPS。麦克风通过 SDK 发送，收音来自直播流。支持 AAC 和 G.711。"
         },
         "ezviz_local": {
             "label": "萤石本地账号登录",
-            "description": "在密码栏填写设备原始验证码，自动生成 EZ_LOCAL_USER 登录凭据。已有 SDK 用户名和密码时请关闭。"
+            "description": "密码填设备验证码。使用 SDK 账号时请关闭。"
         },
         "host": {
             "label": "摄像头地址",
-            "description": "填写 IP 地址或主机名，不带协议和端口。"
+            "description": "仅填 IP 地址或主机名。"
         },
         "port": {
             "label": "端口",
-            "description": "填 0 自动选择。HTTP 使用 80，HTTPS 使用 443，萤石 SDK 使用 8000。"
+            "description": "填 0 自动选择端口（HTTP 80、HTTPS 443、SDK 8000）。"
         },
         "user": { "label": "用户名" },
         "password": {
@@ -73,15 +130,15 @@
         },
         "max_on_seconds": {
             "label": "小蚁报警最长持续时间（秒）",
-            "description": "防止设备漏发 OFF。超时后忽略重复的保留 ON，收到新的实时上报或 OFF 后恢复。"
+            "description": "超时自动结束报警，忽略保留的 ON 消息，直到收到新上报。"
         },
         "topic_prefix": {
             "label": "小蚁 MQTT 主题前缀",
-            "description": "与 Frigate 使用同一 MQTT 服务器，每台相机使用独立前缀，例如 yi12cn/camera。"
+            "description": "每台相机使用独立前缀，如 yi12cn/camera。"
         },
         "timeout": {
             "label": "报警超时（秒）",
-            "description": "海康或萤石未发送结束通知时，从最后一次上报开始计时。小蚁仅在离线时使用此宽限时间。"
+            "description": "从末次上报起计时。小蚁仅在离线时计时。"
         }
     },
     "name": {

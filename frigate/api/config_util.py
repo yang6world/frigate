@@ -75,6 +75,35 @@ def _camera_event_identity(settings) -> tuple:
     )
 
 
+def camera_event_settings(document, events) -> dict:
+    """Keep saved form values separate from the active provider and live config."""
+    from frigate.config.camera.camera_events import CameraEventsConfig
+    from frigate.util.config import redact_credential
+
+    result = {}
+    for name, camera in document.get("cameras", {}).items():
+        saved = CameraEventsConfig.model_validate(camera.get("camera_events", {}))
+        running = events.providers.get(name)
+        active = events.cameras.get(name)
+        ready = bool(
+            active
+            and saved.receives
+            and _camera_event_identity(active) == _camera_event_identity(saved)
+            and active.user == saved.user
+            and active.password == saved.password
+            and active.ezviz_local == saved.ezviz_local
+        )
+        exclude = {"autotracking": {"enabled_in_config"}}
+        values = saved.model_dump(mode="json", exclude=exclude)
+        current = running.model_dump(mode="json", exclude=exclude) if running else None
+        if current and running.autotracking.enabled_in_config is not None:
+            current["autotracking"]["enabled"] = running.autotracking.enabled_in_config
+        pending = current != values
+        redact_credential(values, "password")
+        result[name] = {"settings": values, "pending": pending, "ready": ready}
+    return result
+
+
 def preserve_bindings(updates: dict, old_yaml: str) -> None:
     """Materialize legacy switches on the first Web mode change, including Off."""
     from ruamel.yaml import YAML

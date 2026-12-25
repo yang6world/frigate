@@ -1,5 +1,6 @@
 {
   "cameraEventSource": {
+    "hcnetsdk": "海康威视 HCNetSDK",
     "frigate": "选择相机协议",
     "hikvision": "海康威视 ISAPI",
     "ezviz": "萤石 HCNetSDK",
@@ -18,7 +19,7 @@
   },
   "cameraDebug": {
     "title": "原始事件调试",
-    "help": "仅在内存保留最近 50 条脱敏通知，10 分钟后自动清空。关闭窗口后抓取仍会继续，可选择停止并清空。不包含图片和音频。",
+    "help": "仅在内存保留最近 50 条脱敏事件，10 分钟后清空。关闭窗口不会停止抓取。",
     "start": "开始抓取",
     "stop": "停止并清空",
     "clear": "清空",
@@ -30,14 +31,20 @@
     "rejected": "认证失败"
   },
   "cameraMapping": {
+    "pending": "已保存，重启后生效。",
+    "loadError": "读取配置失败，请检查 YAML 后刷新。",
+    "waiting": "事件服务未启动，请确认相机已启用并重启 Frigate。",
+    "yiTopic": "能力主题 {{prefix}}/capabilities/state",
+    "yiPrefix": "请填写 MQTT 主题前缀。",
+    "yiEmpty": "未收到能力消息，请检查设备连接、主题前缀和订阅权限。",
     "title": "事件关联",
     "read": "读取能力",
     "reading": "正在读取…",
-    "help": "只可关联设备声明或实际收到的事件。同一事件可关联多个标签。例如把 motion 分别关联到 motion 和 person，就会保留运动并触发人体。未关联的事件不直接触发报警。",
+    "help": "同一事件可关联多个标签。",
     "remove": "移除",
-    "restart": "首次连接或更换设备时，请先移除旧关联，保存并重启，再读取能力。",
-    "failed": "无法读取，请确认相机配置已生效且连接正常。",
-    "empty": "暂无已发现的事件。可触发一次设备报警后重新读取。",
+    "restart": "保存并重启后可读取能力。",
+    "failed": "读取失败，请检查相机连接。",
+    "empty": "未发现事件，请触发一次报警后重试。",
     "event": "设备事件",
     "label": "Frigate 标签",
     "observed": "已收到",

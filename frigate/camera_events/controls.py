@@ -2,9 +2,13 @@
 
 import asyncio
 import base64
+import itertools
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any
+
+from frigate.ptz.hikvision import DIRECTIONS, rectangle
 
 from .debug import Diagnostics
 
@@ -17,6 +21,8 @@ class Controls:
 
     def __init__(self, config: "CameraConfig") -> None:
         self.config = config
+        self.sequence = itertools.count()
+        self.requests: dict[int, Future] = {}
         self.loop: asyncio.AbstractEventLoop | None = None
         self.writer: asyncio.StreamWriter | None = None
         self.route: int | None = None
@@ -45,6 +51,10 @@ class Controls:
             self.writer = None
             self.route = None
             self.loop = None
+            for request in self.requests.values():
+                if not request.done():
+                    request.set_result(None)
+            self.requests.clear()
         self.failed()
         self.on_status("offline")
 
@@ -74,9 +84,47 @@ class Controls:
             self.loop.call_soon_threadsafe(write)
             return True
 
+    def reply(self, token, result):
+        with self.lock:
+            if (request := self.requests.pop(token, None)) and not request.done():
+                request.set_result(result)
+
+    async def request(self, action):
+        if action not in ("status", "presets", "capabilities") and not (
+            action.startswith("preset_")
+            and action[7:].isascii()
+            and action[7:].isdigit()
+            or action.isascii()
+            and not any(c.isspace() for c in action)
+            and rectangle(action)
+        ):
+            return None
+        token = next(self.sequence)
+        pending = Future()
+        with self.lock:
+            if not self.config.enabled or not self._send(
+                f"ptz {token} {action}".encode()
+            ):
+                return None
+            self.requests[token] = pending
+        try:
+            return await asyncio.wait_for(asyncio.wrap_future(pending), 3)
+        except TimeoutError:
+            return None
+        finally:
+            with self.lock:
+                self.requests.pop(token, None)
+
     def ptz(self, command: str) -> bool:
         """Forward only supported motor commands."""
-        if not self.config.camera_events.ezviz_ptz or command not in (
+        settings = self.config.camera_events
+        if getattr(settings, "ptz", False):
+            if settings.control_provider != "hcnetsdk" or command not in (
+                *DIRECTIONS,
+                "stop",
+            ):
+                return False
+        elif not settings.ezviz_ptz or command not in (
             "move_left",
             "move_right",
             "move_up",

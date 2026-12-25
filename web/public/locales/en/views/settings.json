@@ -1,5 +1,6 @@
 {
   "cameraEventSource": {
+    "hcnetsdk": "Hikvision HCNetSDK",
     "frigate": "Select a provider",
     "hikvision": "Hikvision ISAPI",
     "ezviz": "EZVIZ HCNetSDK",
@@ -18,7 +19,7 @@
   },
   "cameraDebug": {
     "title": "Raw camera events",
-    "help": "Capture up to 50 redacted notifications in memory for 10 minutes. Closing this window keeps capture running. Stop to erase immediately. Images and audio are excluded.",
+    "help": "The last 50 redacted events stay in memory for 10 minutes. Closing this window keeps capture running.",
     "start": "Start capture",
     "stop": "Stop and erase",
     "clear": "Clear",
@@ -30,14 +31,20 @@
     "rejected": "Authentication failed"
   },
   "cameraMapping": {
+    "pending": "Restart to apply changes.",
+    "loadError": "Cannot load settings. Check the YAML and refresh.",
+    "waiting": "Event service inactive. Enable the camera and restart Frigate.",
+    "yiTopic": "Capability topic {{prefix}}/capabilities/state",
+    "yiPrefix": "Enter the MQTT topic prefix.",
+    "yiEmpty": "No capabilities received. Check connectivity, topic prefix and subscription permissions.",
     "title": "Event mappings",
     "read": "Read capabilities",
     "reading": "Reading…",
-    "help": "Only advertised or observed events can be mapped. Map motion to both motion and person to keep motion and trigger a person event. Unmapped signals do not directly start events.",
+    "help": "One event can map to multiple labels.",
     "remove": "Remove",
-    "restart": "For a new or changed provider, remove old mappings, save and restart before reading capabilities.",
-    "failed": "Unable to read capabilities. Check the active provider and connection.",
-    "empty": "No events discovered yet. Trigger a camera alarm and read again.",
+    "restart": "Save and restart to read capabilities.",
+    "failed": "Read failed. Check the camera connection.",
+    "empty": "No events found. Trigger an alarm and retry.",
     "event": "Device event",
     "label": "Frigate label",
     "observed": "Observed",

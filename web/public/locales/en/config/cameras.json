@@ -717,14 +717,14 @@
   },
   "camera_events": {
     "label": "Camera events",
-    "description": "Save and restart to apply. Live view and configured recording remain available when detection is off.",
+    "description": "Live view and recording continue when detection is off.",
     "mode": {
       "label": "Detection mode",
-      "description": "Model uses native Frigate detection. Camera uses mapped alarms. Hybrid runs inference on demand."
+      "description": "Camera mode uses mapped events. Hybrid runs the model on demand."
     },
     "hybrid": {
       "label": "Hybrid strategy",
-      "description": "High accuracy accepts either source and merges matching events. Assisted only adds missing boxes, waiting up to one second."
+      "description": "High accuracy merges matching events from either source. Assisted waits up to 1 second for missing boxes."
     },
     "inference_interval": {
       "label": "Minimum motion scan interval (seconds)",
@@ -732,11 +732,11 @@
     },
     "source": {
       "label": "Event provider",
-      "description": "Save the connection settings and restart before reading capabilities and mapping events."
+      "description": "Events and PTZ use the same protocol."
     },
     "onvif_source": {
       "label": "ONVIF video source token",
-      "description": "Optional. Restrict notifications to one source on a multichannel device."
+      "description": "Limit events to this video source."
     },
     "bindings": {
       "label": "Event mappings"
@@ -747,31 +747,88 @@
     },
     "person": {
       "label": "Person",
-      "description": "Accept explicit human alarms from Hikvision ISAPI or compatible EZVIZ firmware."
+      "description": "Only accept person alarms identified by the camera."
     },
     "motion_as_person": {
       "label": "Also report motion as person",
-      "description": "For EZVIZ or Yi without human detection. Keep the motion event and create a separate person event for any motion. Disable explicit person alarms first."
+      "description": "Keeps motion events. Any movement can trigger person occupancy."
+    },
+    "ptz": {
+      "label": "Enable PTZ",
+      "description": "Uses the camera credentials."
+    },
+    "ptz_speed": {
+      "label": "PTZ speed (1–7)"
+    },
+    "ptz_zoom": {
+      "label": "Show zoom even if unreported"
+    },
+    "ptz_focus": {
+      "label": "Show focus even if unreported"
+    },
+    "autotracking": {
+      "label": "Autotracking",
+      "description": "Requires model mode. Hikvision needs 3D positioning, motion status and tracking zoom disabled.",
+      "enabled": {
+        "label": "Enable Autotracking",
+        "description": "Follow selected objects with PTZ."
+      },
+      "calibrate_on_startup": {
+        "label": "Calibrate on start",
+        "description": "Measure PTZ speed and update movement weights."
+      },
+      "zooming": {
+        "label": "Zoom mode",
+        "description": "Control zoom behavior: disabled (pan/tilt only), absolute (most compatible), or relative (concurrent pan/tilt/zoom)."
+      },
+      "zoom_factor": {
+        "label": "Zoom factor",
+        "description": "Higher values narrow the view and may lose the target (0.1–0.75)."
+      },
+      "track": {
+        "label": "Tracked objects",
+        "description": "List of object types that should trigger autotracking."
+      },
+      "required_zones": {
+        "label": "Required zones",
+        "description": "Start tracking when the object enters any selected zone."
+      },
+      "return_preset": {
+        "label": "Return preset",
+        "description": "Preset name or number to recall after tracking."
+      },
+      "timeout": {
+        "label": "Return timeout",
+        "description": "Seconds to wait after losing the target before returning to the preset."
+      },
+      "movement_weights": {
+        "label": "Movement weights",
+        "description": "Set by calibration. Do not edit manually."
+      },
+      "enabled_in_config": {
+        "label": "Original autotrack state",
+        "description": "Internal field to track whether autotracking was enabled in configuration."
+      }
     },
     "ezviz_ptz": {
       "label": "EZVIZ PTZ",
-      "description": "Control pan and tilt directly through the SDK, including with Frigate detection."
+      "description": "PTZ is also available in model mode."
     },
     "ezviz_talk": {
       "label": "EZVIZ two-way talk",
-      "description": "Send live microphone audio to the SDK speaker. Requires HTTPS and AAC or G.711."
+      "description": "Requires HTTPS. The SDK sends microphone audio. Live view supplies playback. Supports AAC and G.711."
     },
     "ezviz_local": {
       "label": "EZVIZ local login",
-      "description": "Use the device verification code in the password field for EZ_LOCAL_USER login. Leave off for direct SDK credentials."
+      "description": "Enter the device verification code as the password. Turn off for SDK credentials."
     },
     "host": {
       "label": "Camera host",
-      "description": "Hikvision or EZVIZ IP address or hostname without a port."
+      "description": "IP address or hostname only."
     },
     "port": {
       "label": "Port",
-      "description": "Use 0 for automatic selection (HTTP 80, HTTPS 443, SDK 8000)."
+      "description": "Use 0 for defaults (HTTP 80, HTTPS 443, SDK 8000)."
     },
     "user": {
       "label": "Username"
@@ -790,15 +847,15 @@
     },
     "max_on_seconds": {
       "label": "Maximum continuous Yi alarm (seconds)",
-      "description": "End an alarm if OFF is lost. A retained ON cannot reopen it until a new live report or OFF arrives."
+      "description": "Ends the alarm on timeout. Retained ON messages are ignored until a new report arrives."
     },
     "topic_prefix": {
       "label": "Yi MQTT topic prefix",
-      "description": "Unique camera prefix on the Frigate broker, such as yi12cn/camera."
+      "description": "Use a unique prefix per camera, e.g. yi12cn/camera."
     },
     "timeout": {
       "label": "Alarm timeout",
-      "description": "Seconds after the last Hikvision or EZVIZ report if no end arrives. Also the Yi disconnect grace period."
+      "description": "Measured from the last report. For Yi, only applies when offline."
     }
   },
   "best_image_timeout": {

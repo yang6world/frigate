@@ -50,7 +50,11 @@ def _settings(controls: Controls) -> dict:
         "port": settings.port or 8000,
         "user": settings.user,
         "password": settings.password,
-        "arm": settings.source == "ezviz" and getattr(settings, "receives", True),
+        "arm": settings.source in ("ezviz", "hcnetsdk")
+        and getattr(settings, "receives", True),
+        "speed": getattr(settings, "ptz_speed", 4)
+        if getattr(settings, "ptz", False) and settings.source != "ezviz"
+        else 0,
         "channel": getattr(settings, "channel", 1),
         "local": settings.ezviz_local,
         "person": True,
@@ -111,6 +115,8 @@ async def _run_worker(
             elif event == "talk_error":
                 control.failed()
                 logger.warning("SDK talk failed for %s", name)
+            elif event == "ptz_reply":
+                control.reply(*data)
             elif event == "ptz_error":
                 logger.warning("SDK PTZ failed for %s", name)
             elif event == "rejected":

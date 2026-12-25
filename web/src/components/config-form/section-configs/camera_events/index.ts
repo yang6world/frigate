@@ -1,4 +1,5 @@
 import { NumberWidget } from "../../theme/widgets/NumberWidget";
+import onvif from "../onvif";
 import type { SectionConfigOverrides } from "../types";
 import { CameraEventFields } from "./CameraEventFields";
 import { EventBindings } from "./EventBindings";
@@ -6,11 +7,18 @@ import { EventBindings } from "./EventBindings";
 const cameraEvents: SectionConfigOverrides = {
   base: {
     overrideFields: [],
+    hiddenFields: onvif.base?.hiddenFields,
+    // All provider, binding and mode changes require a restart.
     fieldOrder: [
       "mode",
       "hybrid",
       "inference_interval",
       "source",
+      "ptz",
+      "ptz_speed",
+      "ptz_zoom",
+      "ptz_focus",
+      "autotracking",
       "ezviz_ptz",
       "ezviz_talk",
       "ezviz_local",
@@ -31,6 +39,8 @@ const cameraEvents: SectionConfigOverrides = {
     ],
     uiSchema: {
       "ui:ObjectFieldTemplate": CameraEventFields,
+      autotracking: onvif.base?.uiSchema?.autotracking,
+      ptz_speed: { "ui:widget": NumberWidget },
       mode: { "ui:options": { size: "md", enumI18nPrefix: "cameraEventMode" } },
       hybrid: {
         "ui:options": { size: "md", enumI18nPrefix: "cameraEventHybrid" },

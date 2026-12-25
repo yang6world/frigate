@@ -17,6 +17,51 @@ disables FFmpeg, live view, recording, or separately enabled EZVIZ controls.
 Recordings still depend on the configured recording policies. In Off mode
 there are no video detections to retain, so use continuous recording if needed.
 
+## PTZ using a single provider
+
+Select the camera provider in Camera events, enable PTZ and restart. Keep
+`mode` explicit. Model mode uses the connection only for controls. Camera
+and hybrid modes also receive alarms. Existing source-only YAML continues
+to use camera detection. Keep the camera's existing FFmpeg inputs.
+
+```yaml
+camera_events:
+  mode: model
+  source: hikvision
+  host: "{FRIGATE_PTZ_HOST}"
+  user: "{FRIGATE_PTZ_USER}"
+  password: "{FRIGATE_PTZ_PASSWORD}"
+  channel: 1
+  ptz: true
+  ptz_speed: 4
+  autotracking:
+    enabled: false
+    required_zones: [driveway]
+    return_preset: home
+    timeout: 10
+```
+
+- Use `hikvision` for ISAPI, `hcnetsdk` for direct Hikvision SDK login,
+  `ezviz` for EZVIZ SDK login, or `onvif` for ONVIF. Each uses its own
+  event connection settings. ISAPI and SDK never need an ONVIF login.
+  The SDK uses its existing isolated process, including for XML queries.
+  The legacy `ezviz_ptz` switch continues to provide basic controls.
+  ONVIF event connections read the camera UTC time for authentication
+  when available. Neither the device clock nor the host clock is changed.
+- Live controls and the existing MQTT PTZ topic accept direction, stop,
+  zoom, focus, preset names or numbers, and normalized relative moves.
+  Supported controls depend on camera capabilities. Use `ptz_zoom` or
+  `ptz_focus` to expose missing lens controls on known compatible cameras.
+  Continuous native commands have a two-second stop timer.
+- For native autotracking, set model mode, enable detection, configure a
+  real zone, select an existing return preset or use an empty string to
+  skip returning. Only enable tracking on a camera with 3D positioning and
+  motion feedback. Position-only feedback requires valid changing pan/tilt
+  measurements. Missing feedback disables tracking. Tracking uses pan and
+  tilt only. Leave automatic zoom disabled. Camera and hybrid alarms do
+  not supply the continuous tracked objects needed by Frigate's tracker.
+  Enabling calibration will physically move the camera on startup.
+
 ## Discover and map events
 
 1. Choose **Camera** or **Hybrid** and enter the provider connection settings.

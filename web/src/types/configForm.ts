@@ -44,6 +44,7 @@ export type ConfigFormContext = {
     data: ConfigSectionData | null,
   ) => void;
   baselineFormData?: JsonObject;
+  eventProviderReady?: boolean;
   hiddenFields?: string[];
   onFormDataChange?: (data: ConfigSectionData) => void;
   fullCameraConfig?: CameraConfig;

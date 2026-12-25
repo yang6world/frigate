@@ -19,18 +19,31 @@ export function EventBindings(props: FieldProps) {
   const camera = context.cameraName;
   const form = context.formData;
   const baseline = context.baselineFormData;
-  const changed = [
-    "source",
-    "host",
-    "channel",
-    "port",
-    "https",
-    "topic_prefix",
-    "onvif_source",
-  ].some((field) => form?.[field] !== baseline?.[field]);
+  const fields =
+    form?.source === "yi_mqtt"
+      ? ["source", "topic_prefix"]
+      : [
+          "source",
+          "host",
+          "channel",
+          "port",
+          "https",
+          "user",
+          "password",
+          "ezviz_local",
+          "onvif_source",
+        ];
+  const changed = fields.some(
+    (field) => (form?.[field] ?? "") !== (baseline?.[field] ?? ""),
+  );
   return (
     <Bindings
-      key={JSON.stringify([camera, form?.source, changed])}
+      key={JSON.stringify([
+        camera,
+        form?.source,
+        changed,
+        context.eventProviderReady,
+      ])}
       {...props}
       changed={changed}
     />
@@ -58,6 +71,9 @@ function Bindings({
     ...new Set([...(caps?.observed ?? []), ...(caps?.declared ?? [])]),
   ].sort();
   const locked = disabled || readonly;
+  const waiting = context.eventProviderReady === false;
+  const yi = context.formData?.source === "yi_mqtt";
+  const prefix = String(context.formData?.topic_prefix ?? "").trim();
   async function read() {
     setLoading(true);
     setFailed(false);
@@ -84,19 +100,32 @@ function Bindings({
         <h4 className="mr-auto text-sm font-medium">
           {t("cameraMapping.title")}
         </h4>
-        {!locked && !changed && context.cameraName && (
+        {!locked && !changed && !waiting && context.cameraName && (
           <CameraEventDebugView camera={context.cameraName} />
         )}
         <Button
           type="button"
           variant="outline"
-          disabled={locked || changed || loading || !context.cameraName}
+          disabled={
+            locked || changed || waiting || loading || !context.cameraName
+          }
           onClick={read}
         >
           {loading ? t("cameraMapping.reading") : t("cameraMapping.read")}
         </Button>
       </div>
-      <p className="text-sm text-muted-foreground">{t("cameraMapping.help")}</p>
+      {yi && (
+        <p className="break-all text-sm">
+          {prefix
+            ? t("cameraMapping.yiTopic", { prefix })
+            : t("cameraMapping.yiPrefix")}
+        </p>
+      )}
+      {!changed && !waiting && available.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {t("cameraMapping.help")}
+        </p>
+      )}
       {rows.map((row, i) => (
         <div
           key={row.event + "-" + row.label + "-" + i}
@@ -120,14 +149,20 @@ function Bindings({
           </Button>
         </div>
       ))}
-      {(changed || failed) && (
+      {(changed || waiting || failed) && (
         <p role="status" className="text-sm text-muted-foreground">
-          {t(changed ? "cameraMapping.restart" : "cameraMapping.failed")}
+          {t(
+            changed
+              ? "cameraMapping.restart"
+              : waiting
+                ? "cameraMapping.waiting"
+                : "cameraMapping.failed",
+          )}
         </p>
       )}
       {caps && available.length === 0 && (
         <p role="status" className="text-sm text-muted-foreground">
-          {t("cameraMapping.empty")}
+          {t(yi ? "cameraMapping.yiEmpty" : "cameraMapping.empty")}
         </p>
       )}
       {caps && available.length > 0 && !changed && (

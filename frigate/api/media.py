@@ -164,7 +164,16 @@ def _resolve_snapshot_settings(
 @router.get("/{camera_name}/ptz/info", dependencies=[Depends(require_camera_access)])
 async def camera_ptz_info(request: Request, camera_name: str):
     if camera_name in request.app.frigate_config.cameras:
-        if request.app.frigate_config.cameras[camera_name].camera_events.ezviz_ptz:
+        settings = request.app.frigate_config.cameras[camera_name].camera_events
+        if settings.ptz and settings.control_provider != "onvif":
+            controller = request.app.dispatcher.native_ptz.get(camera_name)
+            if controller is None or not controller.camera.enabled:
+                return JSONResponse(content={"features": [], "presets": []})
+            future = asyncio.run_coroutine_threadsafe(
+                controller.info(), request.app.onvif.loop
+            )
+            return JSONResponse(content=await asyncio.wrap_future(future))
+        if settings.ezviz_ptz:
             return JSONResponse(content={"features": ["pt"], "presets": []})
         # Schedule get_camera_info in the OnvifController's event loop
         future = asyncio.run_coroutine_threadsafe(

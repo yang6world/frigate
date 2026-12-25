@@ -36,12 +36,12 @@ export function PTZPresetsWidget(props: WidgetProps) {
   const formContext = registry?.formContext as ConfigFormContext | undefined;
   const cameraName = formContext?.cameraName;
   const isCameraLevel = formContext?.level === "camera";
-  const hasOnvifHost = !!formContext?.fullCameraConfig?.onvif?.host;
+  const hasPtz =
+    !!formContext?.fullCameraConfig?.onvif?.host ||
+    !!formContext?.fullCameraConfig?.camera_events?.ptz;
 
   const { data: ptzInfo } = useSWR<CameraPtzInfo>(
-    isCameraLevel && cameraName && hasOnvifHost
-      ? `${cameraName}/ptz/info`
-      : null,
+    isCameraLevel && cameraName && hasPtz ? `${cameraName}/ptz/info` : null,
     {
       // ONVIF may not be initialized yet when the settings page loads,
       // so retry until presets become available

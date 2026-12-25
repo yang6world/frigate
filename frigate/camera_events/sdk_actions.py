@@ -6,9 +6,11 @@ import ctypes as ct
 import os
 from collections.abc import Callable
 
+from frigate.ptz.hikvision import DIRECTIONS, parse_reply
+from frigate.ptz.sdk import position, query
+
 from .hcnetsdk import SDKError
 
-DIRECTIONS = {"move_up": 21, "move_down": 22, "move_left": 23, "move_right": 24}
 _Voice = ct.CFUNCTYPE(
     None, ct.c_int32, ct.c_void_p, ct.c_uint32, ct.c_ubyte, ct.c_void_p
 )
@@ -51,6 +53,8 @@ class Actions:
     ) -> None:
         self.sdk = sdk
         self.session = session
+        self.channel = 1
+        self.speed = 0
         self.ffmpeg = ffmpeg
         self.notify = notify
         self.direction: int | None = None
@@ -62,13 +66,34 @@ class Actions:
         # Device audio is already available through the live stream.
         self.discard = _Voice(lambda *_: None)
 
+    def respond(self, token, action):
+        try:
+            if action in ("capabilities", "presets", "status"):
+                # Never block the motor watchdog on a slow SDK query.
+                if self.direction is not None:
+                    self.notify(
+                        "ptz_reply", token, True if action == "status" else None
+                    )
+                    return
+                result = parse_reply(
+                    action, query(self.sdk, self.session, self.channel, action)
+                )
+            else:
+                self.move("stop")
+                result = self.direction is None and bool(
+                    position(self.sdk, self.session, self.channel, action)
+                )
+        except (ValueError, AttributeError, OSError):
+            result = None
+        self.notify("ptz_reply", token, result)
+
     def move(self, command: str) -> None:
         """Stop the previous direction before changing it. Limit lost STOPs."""
         if self.stop_timer:
             self.stop_timer.cancel()
         if self.direction is not None:
             if not self.sdk.NET_DVR_PTZControl_Other(
-                self.session, 1, self.direction, 1
+                self.session, self.channel, self.direction, 1
             ):
                 self.notify("ptz_error")
                 self.stop_timer = asyncio.get_running_loop().call_later(
@@ -78,7 +103,15 @@ class Actions:
             self.direction = None
         if command in DIRECTIONS:
             direction = DIRECTIONS[command]
-            if self.sdk.NET_DVR_PTZControl_Other(self.session, 1, direction, 0):
+            if self.speed:
+                ok = self.sdk.NET_DVR_PTZControlWithSpeed_Other(
+                    self.session, self.channel, direction, 0, self.speed
+                )
+            else:
+                ok = self.sdk.NET_DVR_PTZControl_Other(
+                    self.session, self.channel, direction, 0
+                )
+            if ok:
                 self.direction = direction
                 self.stop_timer = asyncio.get_running_loop().call_later(
                     2, self.move, "stop"
@@ -175,17 +208,15 @@ class Actions:
         encoder, self.encoder = self.encoder, None
         if sender:
             sender.cancel()
+            await asyncio.gather(sender, return_exceptions=True)
         if encoder:
-            if encoder.stdin:
-                encoder.stdin.close()
             if encoder.returncode is None:
                 try:
                     encoder.kill()
                 except ProcessLookupError:
                     pass
-            await encoder.wait()
-        if sender:
-            await asyncio.gather(sender, return_exceptions=True)
+            # Drain stdout and close the pipe transports even after a forced stop.
+            await encoder.communicate()
 
     async def run(self, commands: asyncio.Queue[bytes | None]) -> None:
         """Consume this login's commands until disconnect or worker shutdown."""
@@ -195,6 +226,10 @@ class Actions:
                 action = command.decode("ascii")
                 if action in DIRECTIONS or action == "stop":
                     self.move(action)
+                elif action == "ptz":
+                    token, _, operation = data.partition(b" ")
+                    if token.isdigit():
+                        self.respond(int(token), operation.decode("ascii"))
                 elif action == "talk":
                     try:
                         await self.talk()

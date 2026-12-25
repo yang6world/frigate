@@ -8,6 +8,7 @@ from frigate.camera_events.metadata import valid_key
 from frigate.config.base import FrigateBaseModel
 from frigate.config.env import EnvString
 
+from .onvif import PtzAutotrackConfig
 from .record import RetainModeEnum
 
 if TYPE_CHECKING:
@@ -25,6 +26,12 @@ class EventBinding(FrigateBaseModel):
         if not valid_key(self.event) or self.label in ("all", "active"):
             raise ValueError("Invalid event or object label")
         return self
+
+
+class CameraTrackingConfig(PtzAutotrackConfig):
+    """Use a round-trip-safe empty value for uncalibrated cameras."""
+
+    movement_weights: str | list[str] | None = None
 
 
 class CameraEventsConfig(FrigateBaseModel):
@@ -45,10 +52,12 @@ class CameraEventsConfig(FrigateBaseModel):
     onvif_source: str = Field(
         default="", max_length=128, title="ONVIF video source token"
     )
-    source: Literal["frigate", "hikvision", "ezviz", "yi_mqtt", "onvif"] = Field(
-        default="frigate",
-        title="Event source",
-        description="Select the camera event provider. Restart after saving.",
+    source: Literal["frigate", "hikvision", "hcnetsdk", "ezviz", "yi_mqtt", "onvif"] = (
+        Field(
+            default="frigate",
+            title="Event source",
+            description="Select the camera event provider. Restart after saving.",
+        )
     )
     motion: bool = Field(
         default=True, title="Motion", description="Accept camera motion alarms."
@@ -63,6 +72,11 @@ class CameraEventsConfig(FrigateBaseModel):
         title="Also report motion as person",
         description="For EZVIZ or Yi without human detection. Keep the motion event and create a separate person event for any motion. Disable explicit person alarms first.",
     )
+    ptz: bool = Field(default=False, title="PTZ via selected provider")
+    autotracking: CameraTrackingConfig = Field(default_factory=CameraTrackingConfig)
+    ptz_speed: int = Field(default=4, ge=1, le=7, title="PTZ speed")
+    ptz_zoom: bool = Field(default=False, title="Enable unreported zoom")
+    ptz_focus: bool = Field(default=False, title="Enable unreported focus")
     ezviz_ptz: bool = Field(
         default=False,
         title="EZVIZ PTZ",
@@ -175,10 +189,19 @@ class CameraEventsConfig(FrigateBaseModel):
         return self.mode == "hybrid" and self.hybrid == "precision"
 
     @property
+    def control_provider(self) -> str:
+        if self.ptz or self.ezviz_ptz:
+            if self.source == "hikvision":
+                return "isapi"
+            if self.source in ("ezviz", "hcnetsdk", "frigate"):
+                return "hcnetsdk"
+        return "onvif"
+
+    @property
     def sdk_enabled(self) -> bool:
         return (
-            (self.receives and self.source == "ezviz")
-            or self.ezviz_ptz
+            (self.receives and self.source in ("ezviz", "hcnetsdk"))
+            or self.control_provider == "hcnetsdk"
             or self.ezviz_talk
         )
 
@@ -192,9 +215,33 @@ class CameraEventsConfig(FrigateBaseModel):
 
     @model_validator(mode="after")
     def validate_source(self) -> Self:
-        if self.sdk_enabled and self.source not in ("ezviz", "frigate"):
-            raise ValueError("EZVIZ controls require EZVIZ or Frigate detection")
-        if not self.receives and not self.sdk_enabled:
+        manual = self.control_provider in ("isapi", "hcnetsdk")
+        if self.ptz and self.source in ("yi_mqtt", "frigate"):
+            raise ValueError("Select ISAPI, HCNetSDK or ONVIF for PTZ")
+        if (self.ezviz_talk or self.ezviz_ptz) and self.source not in (
+            "ezviz",
+            "hcnetsdk",
+            "frigate",
+        ):
+            raise ValueError("SDK controls require an SDK source")
+        if self.autotracking.enabled and (not self.ptz or self.mode != "model"):
+            raise ValueError(
+                "Autotracking needs PTZ and model detection with tracked objects"
+            )
+        if (
+            manual
+            and self.autotracking.enabled
+            and self.autotracking.zooming != "disabled"
+        ):
+            raise ValueError("Hikvision autotracking requires pan/tilt only")
+        if (
+            manual
+            and self.autotracking.enabled
+            and self.autotracking.calibrate_on_startup
+            and not self.autotracking.return_preset
+        ):
+            raise ValueError("PTZ calibration needs a return preset")
+        if not self.receives and not self.sdk_enabled and not self.ptz:
             return self
         if self.receives and self.source == "frigate":
             raise ValueError("Select a camera event provider")
@@ -208,12 +255,29 @@ class CameraEventsConfig(FrigateBaseModel):
                 or any(char in prefix for char in "+#\0")
             ):
                 raise ValueError("Provide a unique Yi MQTT prefix without wildcards")
-        else:
+        if self.source != "yi_mqtt":
             if not self.host or any(c in self.host for c in "/@?#\\ \r\n\0"):
                 raise ValueError("Provide the camera hostname or IP address")
             if not self.user or not self.password:
                 raise ValueError("Camera credentials are required")
         return self
+
+
+def configure_ptz(camera: "CameraConfig") -> None:
+    """Reuse Frigate's tracking settings internally without an ONVIF login."""
+    settings = camera.camera_events
+    if settings.ptz or settings.ezviz_ptz:
+        if settings.control_provider != "onvif":
+            camera.onvif.host = ""
+        else:
+            camera.onvif.host = (
+                f"https://{settings.host}" if settings.https else settings.host
+            )
+            camera.onvif.ignore_time_mismatch = True
+            camera.onvif.user = settings.user
+            camera.onvif.password = settings.password
+            camera.onvif.port = settings.port or (443 if settings.https else 80)
+        camera.onvif.autotracking = settings.autotracking
 
 
 def include_labels(camera: "CameraConfig") -> None:
