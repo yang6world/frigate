@@ -14,10 +14,10 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 
 from . import hcnetsdk as sdk
-from .ezviz import sdk_path
 from .isapi import MOTION, alerts
 from .sdk_actions import Actions
 from .sdk_alarms import Alarm
+from .sdk_manager import sdk_path
 
 
 @dataclass(frozen=True, repr=False)

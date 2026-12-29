@@ -34,8 +34,7 @@ export interface CameraConfig {
   camera_events?: {
     mode: "model" | "camera" | "hybrid" | "off";
     ptz: boolean;
-    ezviz_ptz: boolean;
-    ezviz_talk: boolean;
+    talk: boolean;
   };
   friendly_name: string;
   audio: {

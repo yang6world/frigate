@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-export function useEzvizTalk(
+export function useSdkTalk(
   camera: string,
   active: boolean,
   available: boolean,
@@ -44,7 +44,7 @@ export function useEzvizTalk(
       audio = new AudioContext({ sampleRate: 16000 });
       await audio.resume();
       if (closed) return;
-      await audio.audioWorklet.addModule(baseUrl + "ezviz-mic.js");
+      await audio.audioWorklet.addModule(baseUrl + "sdk-mic.js");
       if (closed) return;
       stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -59,7 +59,7 @@ export function useEzvizTalk(
       }
       stream.getAudioTracks()[0].onended = fail;
       const input = audio.createMediaStreamSource(stream);
-      const mic = new AudioWorkletNode(audio, "ezviz-mic", {
+      const mic = new AudioWorkletNode(audio, "sdk-mic", {
         numberOfOutputs: 0,
       });
       node = mic;
@@ -70,7 +70,7 @@ export function useEzvizTalk(
       ws.onerror = fail;
       ws.onopen = () => {
         if (closed) return;
-        ws.send(JSON.stringify({ topic: camera + "/ezviz_talk" }));
+        ws.send(JSON.stringify({ topic: camera + "/sdk_talk" }));
         mic.port.onmessage = ({ data }) => {
           if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 3200) {
             ws.send(data);

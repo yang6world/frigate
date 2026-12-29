@@ -15,7 +15,7 @@ class TestControls(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.camera = SimpleNamespace(
             enabled=True,
-            camera_events=SimpleNamespace(ezviz_ptz=True, ezviz_talk=True),
+            camera_events=SimpleNamespace(control_provider="hcnetsdk", talk=True),
         )
         self.controls = Controls(self.camera)
         self.writer = Mock()
@@ -49,10 +49,10 @@ class TestControls(unittest.IsolatedAsyncioTestCase):
 
     async def test_independent_toggles_and_ptz(self):
         self.controls.attach(self.writer, 7)
-        self.camera.camera_events.ezviz_talk = False
+        self.camera.camera_events.talk = False
         self.assertFalse(self.controls.start(Mock()))
         self.assertTrue(self.controls.ptz("move_left"))
-        self.assertFalse(self.controls.ptz("zoom_in"))
+        self.assertFalse(self.controls.ptz("invalid"))
         self.camera.enabled = False
         self.assertFalse(self.controls.ptz("move_right"))
         self.assertTrue(self.controls.ptz("stop"))

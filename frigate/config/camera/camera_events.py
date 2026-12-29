@@ -40,6 +40,8 @@ class CameraEventsConfig(FrigateBaseModel):
 
     # Ignore queued reports from before a runtime toggle, even after rapid OFF/ON.
     _detect_changed: float = PrivateAttr(default=0.0)
+    # Native tracking can still be waiting for the shared SDK when MQTT connects.
+    _tracking_ready: bool = PrivateAttr(default=False)
 
     mode: Literal["model", "camera", "hybrid", "off"] = Field(
         default_factory=lambda: "model", title="Detection mode"
@@ -56,12 +58,10 @@ class CameraEventsConfig(FrigateBaseModel):
     onvif_source: str = Field(
         default="", max_length=128, title="ONVIF video source token"
     )
-    source: Literal["frigate", "hikvision", "hcnetsdk", "ezviz", "yi_mqtt", "onvif"] = (
-        Field(
-            default="frigate",
-            title="Event source",
-            description="Select the camera event provider. Restart after saving.",
-        )
+    source: Literal["frigate", "hikvision", "hcnetsdk", "yi_mqtt", "onvif"] = Field(
+        default="frigate",
+        title="Event source",
+        description="Select the camera event provider. Restart after saving.",
     )
     motion: bool = Field(
         default=True, title="Motion", description="Accept camera motion alarms."
@@ -69,29 +69,30 @@ class CameraEventsConfig(FrigateBaseModel):
     person: bool = Field(
         default=False,
         title="Person",
-        description="Accept explicit human alarms from Hikvision ISAPI or compatible EZVIZ firmware.",
+        description="Accept explicit human alarms from ISAPI or HCNetSDK.",
     )
     motion_as_person: bool = Field(
         default=False,
         title="Also report motion as person",
-        description="For EZVIZ or Yi without human detection. Keep the motion event and create a separate person event for any motion. Disable explicit person alarms first.",
+        description="For HCNetSDK or Yi without human detection. Keep the motion event and create a separate person event for any motion. Disable explicit person alarms first.",
     )
     ptz: bool = Field(default=False, title="PTZ via selected provider")
     autotracking: CameraTrackingConfig = Field(default_factory=CameraTrackingConfig)
-    ptz_speed: int = Field(default=4, ge=1, le=7, title="PTZ speed")
+    ptz_speed: int = Field(
+        default=4,
+        ge=0,
+        le=7,
+        title="PTZ speed",
+        description="Use 1–7, or 0 for the device default with HCNetSDK.",
+    )
     ptz_zoom: bool = Field(default=False, title="Enable unreported zoom")
     ptz_focus: bool = Field(default=False, title="Enable unreported focus")
-    ezviz_ptz: bool = Field(
+    talk: bool = Field(
         default=False,
-        title="EZVIZ PTZ",
-        description="Control pan and tilt directly through the SDK, including with Frigate detection.",
-    )
-    ezviz_talk: bool = Field(
-        default=False,
-        title="EZVIZ two-way talk",
+        title="HCNetSDK two-way talk",
         description="Send live microphone audio to the SDK speaker. Requires HTTPS and AAC or G.711.",
     )
-    ezviz_local: bool = Field(
+    sdk_local: bool = Field(
         default=False,
         title="EZVIZ local login",
         description="Use the device verification code in the password field for EZ_LOCAL_USER login. Leave off for direct SDK credentials.",
@@ -123,7 +124,7 @@ class CameraEventsConfig(FrigateBaseModel):
     channel: int = Field(
         default=1,
         ge=1,
-        title="ISAPI channel",
+        title="Video channel",
         description="Hikvision video input channel number.",
     )
     topic_prefix: str = Field(
@@ -164,9 +165,9 @@ class CameraEventsConfig(FrigateBaseModel):
             raise ValueError("Select at least one alarm type")
         if person and source == "yi_mqtt":
             raise ValueError("Yi only reports motion")
-        if convert and (source not in ("ezviz", "yi_mqtt") or not motion or person):
+        if convert and (source not in ("hcnetsdk", "yi_mqtt") or not motion or person):
             raise ValueError(
-                "Motion conversion requires EZVIZ or Yi motion without explicit person alarms"
+                "Motion conversion requires HCNetSDK or Yi motion without explicit person alarms"
             )
         result["bindings"] = [
             {"event": event, "label": label}
@@ -199,22 +200,22 @@ class CameraEventsConfig(FrigateBaseModel):
     def precision(self) -> bool:
         return self.mode == "hybrid" and self.hybrid == "precision"
 
+    def motion_state(self, detect_enabled: bool) -> str:
+        """Mirror the local motion analysis gate in video.detect."""
+        return "ON" if self.precision and detect_enabled else "OFF"
+
     @property
     def control_provider(self) -> str:
-        if self.ptz or self.ezviz_ptz:
+        if self.ptz:
             if self.source == "hikvision":
                 return "isapi"
-            if self.source in ("ezviz", "hcnetsdk", "frigate"):
+            if self.source == "hcnetsdk":
                 return "hcnetsdk"
         return "onvif"
 
     @property
     def sdk_enabled(self) -> bool:
-        return (
-            (self.receives and self.source in ("ezviz", "hcnetsdk"))
-            or self.control_provider == "hcnetsdk"
-            or self.ezviz_talk
-        )
+        return self.source == "hcnetsdk" and (self.receives or self.ptz or self.talk)
 
     @property
     def labels(self) -> list[str]:
@@ -229,12 +230,11 @@ class CameraEventsConfig(FrigateBaseModel):
         manual = self.control_provider in ("isapi", "hcnetsdk")
         if self.ptz and self.source in ("yi_mqtt", "frigate"):
             raise ValueError("Select ISAPI, HCNetSDK or ONVIF for PTZ")
-        if (self.ezviz_talk or self.ezviz_ptz) and self.source not in (
-            "ezviz",
-            "hcnetsdk",
-            "frigate",
-        ):
-            raise ValueError("SDK controls require an SDK source")
+        if self.source != "hcnetsdk":
+            if self.talk or self.sdk_local:
+                raise ValueError("Talk and SDK local login require HCNetSDK")
+            if self.ptz_speed == 0:
+                raise ValueError("Only HCNetSDK supports device default PTZ speed")
         if self.autotracking.enabled and (not self.ptz or self.mode != "model"):
             raise ValueError(
                 "Autotracking needs PTZ and model detection with tracked objects"
@@ -277,7 +277,7 @@ class CameraEventsConfig(FrigateBaseModel):
 def configure_ptz(camera: "CameraConfig") -> None:
     """Reuse Frigate's tracking settings internally without an ONVIF login."""
     settings = camera.camera_events
-    if settings.ptz or settings.ezviz_ptz:
+    if settings.ptz:
         if settings.control_provider != "onvif":
             camera.onvif.host = ""
         else:

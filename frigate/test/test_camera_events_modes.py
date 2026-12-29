@@ -9,11 +9,14 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from frigate.api.config_util import preserve_bindings, undiscovered
+from frigate.api.config_util import preserve_bindings, swap_runtime_config, undiscovered
 from frigate.camera_events import hcnetsdk, isapi
 from frigate.camera_events.discovery import hik_capabilities
 from frigate.camera_events.hybrid import Scan, infer
 from frigate.camera_events.inputs import Report
+from frigate.comms.dispatcher import Dispatcher
+from frigate.comms.mqtt import MqttClient
+from frigate.config.profile_manager import ProfileManager
 from frigate.test import test_camera_events as lifecycle
 
 
@@ -60,9 +63,99 @@ class TestModes(unittest.TestCase):
                     self.send("vmd", "person", True)
                     self.assertFalse(self.published("events"))
 
+    def test_native_tracking_survives_config_swap(self):
+        source = "{mode: model, source: hikvision, host: door, password: test, ptz: true}"
+        self.build(source)
+        live = self.config.cameras["door"]
+        live.onvif.autotracking.enabled = True
+        live.camera_events._tracking_ready = True
+        mqtt = MqttClient(self.config)
+        mqtt.publish = self.publish
+        dispatcher = Dispatcher.__new__(Dispatcher)
+        dispatcher.native_ptz = {"door": Mock(camera=live)}
+        dispatcher.comms = [mqtt]
+        dispatcher.config_updater = Mock()
+        dispatcher._runtime_state = Mock()
+        dispatcher._runtime_state.load.return_value = {}
+        fresh = lifecycle.config_for(source, mqtt=True)
+        swap_runtime_config(Mock(dispatcher=dispatcher), fresh)
+        mqtt._set_initial_topics()
+        self.assertEqual(self.published("door/ptz_autotracker/state")[-1], "ON")
+        live.onvif.autotracking.enabled = False
+        live.camera_events._tracking_ready = False
+        dispatcher.publish_autotracker_state("door", "OFF")
+        self.assertFalse(dispatcher.config_updater.publish_update.call_args.args[1].enabled)
+        mqtt._set_initial_topics()
+        self.assertEqual(self.published("door/ptz_autotracker/state")[-1], "OFF")
+
+    def test_mqtt_reconnect_uses_native_tracking_readiness(self):
+        self.build(
+            "{mode: model, source: hcnetsdk, host: door, password: test, ptz: true}"
+        )
+        camera = self.config.cameras["door"]
+        tracking = camera.onvif.autotracking
+        tracking.enabled_in_config = True
+        mqtt = MqttClient(self.config)
+        mqtt.publish = self.publish
+        for ready, enabled, expected in (
+            (False, True, "OFF"),
+            (True, True, "ON"),
+            (False, False, "OFF"),
+        ):
+            camera.camera_events._tracking_ready = ready
+            tracking.enabled = enabled
+            mqtt._set_initial_topics()
+            self.assertEqual(self.published("door/ptz_autotracker/state")[-1], expected)
+
+    def test_motion_state_follows_analysis_on_reconnect_command_and_profile(self):
+        for mode, strategy in (
+            ("hybrid", "precision"),
+            ("hybrid", "assist"),
+            ("camera", "precision"),
+            ("off", "precision"),
+        ):
+            with self.subTest(mode=mode, strategy=strategy):
+                self.build(settings(mode, strategy))
+                dispatcher = Dispatcher.__new__(Dispatcher)
+                dispatcher.config = self.config
+                dispatcher.publish = self.publish
+                dispatcher.config_updater = Mock()
+                dispatcher._runtime_state = Mock()
+                mqtt = MqttClient(self.config)
+                mqtt.publish = self.publish
+                manager = ProfileManager(self.config, Mock(), dispatcher)
+                for enabled in (False, True):
+                    expected = (
+                        "ON"
+                        if enabled and mode == "hybrid" and strategy == "precision"
+                        else "OFF"
+                    )
+                    dispatcher._on_detect_command("door", "ON" if enabled else "OFF")
+                    if mode == "hybrid" and strategy == "precision":
+                        self.assertEqual(
+                            self.published("door/motion/state")[-1], expected
+                        )
+                    for action in (
+                        mqtt._set_initial_topics,
+                        lambda: dispatcher._on_motion_command("door", "OFF"),
+                        lambda: manager._publish_updates({"door": {"detect"}}),
+                        lambda: manager._publish_updates({"door": {"motion"}}),
+                        lambda: manager._publish_updates(
+                            {"door": {"motion", "detect"}}
+                        ),
+                    ):
+                        self.publish.reset_mock()
+                        action()
+                        self.assertEqual(
+                            self.published("door/motion/state"), [expected]
+                        )
+                        self.publish.assert_any_call(
+                            "door/motion/state", expected, retain=True
+                        )
+
     def test_profile_respects_detection_mode(self):
         from frigate.config.camera.profile import CameraProfileConfig
-        from frigate.config.profile_manager import SECTION_STATE_TOPICS, ProfileManager
+        from frigate.config.profile_manager import SECTION_STATE_TOPICS
 
         for mode, strategy in (
             ("off", "precision"),
@@ -127,7 +220,7 @@ class TestModes(unittest.TestCase):
         )
 
     def test_sdk_and_yi_catalog(self):
-        self.build("{mode: camera, source: ezviz, host: entrance, password: example}")
+        self.build("{mode: camera, source: hcnetsdk, host: entrance, password: example}")
         self.events.network._report("door", "__capability", "car", True)
         self.assertEqual(self.events.catalog.read("door")["declared"], ["car"])
         self.assertTrue(self.events.reports.empty())
@@ -261,10 +354,13 @@ class TestModes(unittest.TestCase):
         )
         scan = self.events.scans.pending[0]
         scan.results = {"car": (0.1, 0.1, 0.6, 0.6)}
+        self.processor.camera_states["door"].current_frame_time = scan.frame_time + 1
         scan.done.set()
         self.send("unused", "", False)
         self.assertEqual(self.published("door/car"), [1])
         self.assertFalse(self.published("door/motion"))
+        event = json.loads(self.published("events")[0])
+        self.assertEqual(event["after"]["snapshot"]["frame_time"], scan.frame_time)
 
     def test_camera_off_before_precision_result(self):
         self.build(settings("hybrid", "precision"))

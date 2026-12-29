@@ -106,7 +106,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import axios from "axios";
 import { toast } from "sonner";
-import { useEzvizTalk } from "@/hooks/use-ezviz-talk";
+import { useSdkTalk } from "@/hooks/use-sdk-talk";
 import { Toaster } from "@/components/ui/sonner";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { useTranslation } from "react-i18next";
@@ -193,7 +193,7 @@ export default function LiveCameraView({
     () => detectCameraAudioFeatures(cameraMetadata),
     [cameraMetadata],
   );
-  const sdkTalk = camera.camera_events?.ezviz_talk === true;
+  const sdkTalk = camera.camera_events?.talk === true;
   const supports2WayTalk = sdkTalk || twoWayAudio;
 
   // camera enabled state
@@ -352,7 +352,7 @@ export default function LiveCameraView({
 
   const [showStats, setShowStats] = useState(false);
   const [debug, setDebug] = useState(false);
-  useEzvizTalk(camera.name, sdkTalk && mic, cameraEnabled && !debug, setMic);
+  useSdkTalk(camera.name, sdkTalk && mic, cameraEnabled && !debug, setMic);
 
   useSearchEffect("debug", (value: string) => {
     if (value === "true") {
@@ -812,9 +812,7 @@ export default function LiveCameraView({
           </TransformComponent>
         )}
       </div>
-      {(camera.camera_events?.ptz ||
-        camera.camera_events?.ezviz_ptz ||
-        camera.onvif.host != "") && (
+      {(camera.camera_events?.ptz || camera.onvif.host != "") && (
         <div className="flex flex-col items-center justify-center">
           <PtzControlPanel
             className={debug && isMobile ? "bottom-auto top-[25%]" : ""}

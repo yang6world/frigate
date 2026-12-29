@@ -234,7 +234,7 @@ class PtzAutoTracker:
         self.config = config
         self.native_ptz = getattr(dispatcher, "native_ptz", {})
         self.onvif = (
-            TrackingControl(onvif, self.native_ptz, ptz_metrics)
+            TrackingControl(onvif, self.native_ptz, ptz_metrics, self)
             if self.native_ptz
             else onvif
         )
@@ -267,6 +267,9 @@ class PtzAutoTracker:
             ],
         )
 
+        if self.native_ptz:
+            dispatcher.native_tracking = self.onvif
+
         # if cam is set to autotrack, onvif should be set up
         for camera, camera_config in self.config.cameras.items():
             if not camera_config.enabled:
@@ -277,12 +280,16 @@ class PtzAutoTracker:
                 camera_config.onvif.autotracking.enabled
                 and camera_config.onvif.autotracking.enabled_in_config
             ):
+                if camera in self.native_ptz:
+                    # SDK startup needs the supervisor started after this constructor.
+                    self.onvif.loop.call_soon_threadsafe(
+                        self.onvif.set_enabled, camera, True, True
+                    )
+                    continue
                 future = asyncio.run_coroutine_threadsafe(
                     self._autotracker_setup(camera_config, camera), self.onvif.loop
                 )
-                # SDK startup needs the event supervisor, started after this constructor.
-                if camera not in self.native_ptz:
-                    future.result()
+                future.result()
 
     def check_for_updates(self) -> None:
         """Apply camera config updates and mirror autotracking state to ptz metrics.
@@ -307,7 +314,9 @@ class PtzAutoTracker:
                     camera_config.onvif.autotracking.enabled
                 )
 
-    async def _autotracker_setup(self, camera_config: CameraConfig, camera: str):
+    async def _autotracker_setup(
+        self, camera_config: CameraConfig, camera: str, *, startup: bool = True
+    ):
         logger.debug(f"{camera}: Autotracker init")
 
         self.object_types[camera] = camera_config.onvif.autotracking.track
@@ -378,7 +387,7 @@ class PtzAutoTracker:
                 return
 
             # movement queue with asyncio on OnvifController loop
-            asyncio.run_coroutine_threadsafe(
+            self.move_threads[camera] = asyncio.run_coroutine_threadsafe(
                 self._process_move_queue(camera), self.onvif.loop
             )
 
@@ -414,8 +423,10 @@ class PtzAutoTracker:
                         f"Autotracker recalibration is required for {camera}. Disabling autotracking."
                     )
 
-            if camera_config.onvif.autotracking.calibrate_on_startup:
+            if startup and camera_config.onvif.autotracking.calibrate_on_startup:
                 await self._calibrate_camera(camera)
+                if camera in self.native_ptz and not self.onvif.cams[camera]["init"]:
+                    return
 
         self.ptz_metrics[camera].tracking_active.clear()
         self.dispatcher.publish(f"{camera}/ptz_autotracker/active", "OFF", retain=False)

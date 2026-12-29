@@ -43,7 +43,8 @@
             "description": "使用相机协议的登录凭据。"
         },
         "ptz_speed": {
-            "label": "云台速度（1–7）"
+            "label": "云台速度",
+            "description": "范围为 1–7。HCNetSDK 可填 0 使用设备默认速度。"
         },
         "ptz_zoom": {
             "label": "设备未声明变焦时仍显示变焦按钮"
@@ -95,16 +96,12 @@
                 "description": "用于追踪配置中是否启用自动追踪的内部字段。"
             }
         },
-        "ezviz_ptz": {
-            "label": "萤石 SDK 云台",
-            "description": "模型模式下也可控制云台。"
-        },
-        "ezviz_talk": {
-            "label": "萤石 SDK 双向通话",
+        "talk": {
+            "label": "HCNetSDK 双向通话",
             "description": "需使用 HTTPS。麦克风通过 SDK 发送，收音来自直播流。支持 AAC 和 G.711。"
         },
-        "ezviz_local": {
-            "label": "萤石本地账号登录",
+        "sdk_local": {
+            "label": "萤石本地验证码登录",
             "description": "密码填设备验证码。使用 SDK 账号时请关闭。"
         },
         "host": {

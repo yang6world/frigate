@@ -11,12 +11,13 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call, patch
 
-from frigate.camera_events import ezviz
 from frigate.camera_events import hcnetsdk as sdk
+from frigate.camera_events import sdk_manager
 from frigate.camera_events.controls import Controls
 from frigate.camera_events.inputs import NetworkInputs
 from frigate.camera_events.sdk_alarms import COMM_ALARM
 from frigate.camera_events.sdk_worker import Device, Worker
+from frigate.config.camera.camera_events import CameraEventsConfig
 
 
 def device(host: str, arm: bool = True) -> Device:
@@ -220,16 +221,16 @@ class TestSharedWorker(unittest.TestCase):
 class TestWorkerSupervisor(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def control(name):
-        settings = SimpleNamespace(
+        settings = CameraEventsConfig(
+            mode="camera",
             host=name,
-            port=0,
             user="test",
             password="private-value",
-            source="ezviz",
-            ezviz_local=True,
-            person=False,
-            ezviz_talk=True,
-            ezviz_ptz=True,
+            source="hcnetsdk",
+            sdk_local=True,
+            talk=True,
+            ptz=True,
+            ptz_speed=0,
         )
         return Controls(
             SimpleNamespace(
@@ -283,12 +284,12 @@ class TestWorkerSupervisor(unittest.IsolatedAsyncioTestCase):
             events.append(args)
 
         with (
-            patch.object(ezviz.sys, "platform", "linux"),
-            patch.object(ezviz.platform, "machine", return_value="x86_64"),
+            patch.object(sdk_manager.sys, "platform", "linux"),
+            patch.object(sdk_manager.platform, "machine", return_value="x86_64"),
             patch.object(asyncio, "create_subprocess_exec", side_effect=start),
-            self.assertLogs(ezviz.logger, level="WARNING") as logs,
+            self.assertLogs(sdk_manager.logger, level="WARNING") as logs,
         ):
-            await asyncio.wait_for(ezviz.run(devices, report), 10)
+            await asyncio.wait_for(sdk_manager.run(devices, report), 10)
         self.assertEqual(len(processes), 2)
         self.assertNotIn("private-value", str(logs.output))
         mic.close.assert_called_once()
@@ -305,7 +306,18 @@ class TestWorkerSupervisor(unittest.IsolatedAsyncioTestCase):
 
     async def test_network_inputs_group_alarms_and_control_only_cameras(self):
         devices = {name: self.control(name) for name in ("entry", "native")}
-        devices["native"].config.camera_events.source = "frigate"
+        native = devices["native"].config.camera_events
+        native.mode = "model"
+        native.sdk_local = False
+        native.ptz_speed = 4
+        entry = sdk_manager._settings(devices["entry"])
+        model = sdk_manager._settings(devices["native"])
+        self.assertTrue(entry["arm"])
+        self.assertTrue(entry["local"])
+        self.assertEqual(entry["speed"], 0)
+        self.assertFalse(model["arm"])
+        self.assertFalse(model["local"])
+        self.assertEqual(model["speed"], 4)
         for device in devices.values():
             device.config.enabled_in_config = True
         config = SimpleNamespace(
@@ -318,7 +330,7 @@ class TestWorkerSupervisor(unittest.IsolatedAsyncioTestCase):
             report("entry", "sdk_motion", "motion", True)
             network.closing.set()
 
-        with patch.object(ezviz, "run", side_effect=run) as shared:
+        with patch.object(sdk_manager, "run", side_effect=run) as shared:
             await asyncio.wait_for(network._run(), 3)
         shared.assert_awaited_once()
         alarm = network.reports.get_nowait()
@@ -336,13 +348,13 @@ class TestWorkerSupervisor(unittest.IsolatedAsyncioTestCase):
             patch.object(asyncio, "create_subprocess_exec", return_value=proc),
             self.assertRaises(TimeoutError),
         ):
-            await ezviz._run_worker(
-                {"entry": self.control("entry")}, Mock(), ezviz.SDK_ROOT
+            await sdk_manager._run_worker(
+                {"entry": self.control("entry")}, Mock(), sdk_manager.SDK_ROOT
             )
         proc.stdin.close.assert_called_once()
         proc.kill.assert_called_once()
 
     async def test_no_sdk_cameras(self):
         with patch.object(asyncio, "create_subprocess_exec") as start:
-            await ezviz.run({}, Mock())
+            await sdk_manager.run({}, Mock())
         start.assert_not_called()

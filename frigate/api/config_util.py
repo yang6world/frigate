@@ -91,7 +91,7 @@ def camera_event_settings(document, events) -> dict:
             and _camera_event_identity(active) == _camera_event_identity(saved)
             and active.user == saved.user
             and active.password == saved.password
-            and active.ezviz_local == saved.ezviz_local
+            and active.sdk_local == saved.sdk_local
         )
         exclude = {"autotracking": {"enabled_in_config"}}
         values = saved.model_dump(mode="json", exclude=exclude)

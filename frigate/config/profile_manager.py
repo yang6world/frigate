@@ -433,7 +433,19 @@ class ProfileManager:
 
                 # republish MQTT switch states
                 if self.dispatcher is not None:
+                    events = cam_config.camera_events
+                    if events.external and (
+                        section == "motion"
+                        or (section == "detect" and "motion" not in sections)
+                    ):
+                        self.dispatcher.publish(
+                            f"{cam_name}/motion/state",
+                            events.motion_state(cam_config.detect.enabled),
+                            retain=True,
+                        )
                     for suffix, get_payload in SECTION_STATE_TOPICS.get(section, ()):
+                        if suffix == "motion" and events.external:
+                            continue
                         self.dispatcher.publish(
                             f"{cam_name}/{suffix}/state",
                             get_payload(cam_config),

@@ -73,7 +73,7 @@ _WS_VIEWER_TOPICS = frozenset(
 )
 
 # Camera-scoped command topics a camera-authorized (non-admin) user may send.
-_WS_CAMERA_COMMAND_TOPICS = frozenset({"ptz", "ezviz_talk"})
+_WS_CAMERA_COMMAND_TOPICS = frozenset({"ptz", "sdk_talk"})
 
 
 def _check_ws_authorization(
@@ -518,7 +518,7 @@ class WebSocketClient(Communicator):
                     self.roles_config,
                     self.camera_names,
                 ):
-                    if topic.endswith("/ezviz_talk"):
+                    if topic.endswith("/sdk_talk"):
                         self.close(1008, "Talk unavailable")
                     logger.warning(
                         "Blocked unauthorized WebSocket message: topic=%s, role=%s",
@@ -527,8 +527,8 @@ class WebSocketClient(Communicator):
                     )
                     return
 
-                if topic.endswith("/ezviz_talk"):
-                    camera = topic.removesuffix("/ezviz_talk")
+                if topic.endswith("/sdk_talk"):
+                    camera = topic.removesuffix("/sdk_talk")
                     controls = self.controls.get(camera)
                     if (
                         not role_header

@@ -1,5 +1,5 @@
 // AudioContext resamples the microphone to 16 kHz. Send mono PCM in 20 ms frames.
-class EzvizMicrophone extends AudioWorkletProcessor {
+class SdkMicrophone extends AudioWorkletProcessor {
   frame = new Int16Array(320);
   offset = 0;
 
@@ -20,4 +20,4 @@ class EzvizMicrophone extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor("ezviz-mic", EzvizMicrophone);
+registerProcessor("sdk-mic", SdkMicrophone);

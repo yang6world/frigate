@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import aiohttp
 
-from . import ezviz, isapi, onvif
+from . import isapi, onvif, sdk_manager
 from .controls import Controls
 from .debug import Diagnostics
 from .discovery import Catalog, keys
@@ -157,7 +157,9 @@ class NetworkInputs(threading.Thread):
             and camera.camera_events.receives
         ]
         if self.controls:
-            tasks.append(asyncio.create_task(ezviz.run(self.controls, self._report)))
+            tasks.append(
+                asyncio.create_task(sdk_manager.run(self.controls, self._report))
+            )
         if not tasks:
             return
         while not self.closing.is_set():

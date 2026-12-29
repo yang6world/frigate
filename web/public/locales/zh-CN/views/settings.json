@@ -1,9 +1,8 @@
 {
   "cameraEventSource": {
-    "hcnetsdk": "海康威视 HCNetSDK",
+    "hcnetsdk": "HCNetSDK（海康 / 萤石）",
     "frigate": "选择相机协议",
     "hikvision": "海康威视 ISAPI",
-    "ezviz": "萤石 HCNetSDK",
     "yi_mqtt": "小蚁 MQTT",
     "onvif": "通用 ONVIF 事件"
   },

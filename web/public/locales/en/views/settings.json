@@ -1,9 +1,8 @@
 {
   "cameraEventSource": {
-    "hcnetsdk": "Hikvision HCNetSDK",
+    "hcnetsdk": "HCNetSDK (Hikvision / EZVIZ)",
     "frigate": "Select a provider",
     "hikvision": "Hikvision ISAPI",
-    "ezviz": "EZVIZ HCNetSDK",
     "yi_mqtt": "Yi MQTT",
     "onvif": "ONVIF events"
   },

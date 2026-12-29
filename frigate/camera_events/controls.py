@@ -118,17 +118,8 @@ class Controls:
     def ptz(self, command: str) -> bool:
         """Forward only supported motor commands."""
         settings = self.config.camera_events
-        if getattr(settings, "ptz", False):
-            if settings.control_provider != "hcnetsdk" or command not in (
-                *DIRECTIONS,
-                "stop",
-            ):
-                return False
-        elif not settings.ezviz_ptz or command not in (
-            "move_left",
-            "move_right",
-            "move_up",
-            "move_down",
+        if settings.control_provider != "hcnetsdk" or command not in (
+            *DIRECTIONS,
             "stop",
         ):
             return False
@@ -139,7 +130,7 @@ class Controls:
     def start(self, client: Any) -> bool:
         """Grant a single socket exclusive speaker access."""
         with self.lock:
-            if not self.config.enabled or not self.config.camera_events.ezviz_talk:
+            if not self.config.enabled or not self.config.camera_events.talk:
                 return False
             if self.speaker is not None or not self._send(b"talk"):
                 return False

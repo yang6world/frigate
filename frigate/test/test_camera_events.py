@@ -78,7 +78,7 @@ class TestSelection(unittest.TestCase):
         for camera, allowed in (("door", True), ("native", False)):
             self.assertEqual(
                 _check_ws_authorization(
-                    camera + "/ezviz_talk",
+                    camera + "/sdk_talk",
                     "custom",
                     ",",
                     {"custom": ["door"]},
@@ -88,27 +88,42 @@ class TestSelection(unittest.TestCase):
             )
         dispatcher = Dispatcher.__new__(Dispatcher)
         dispatcher.config = config_for(
-            "{source: frigate, host: door, password: example, ezviz_ptz: true}"
+            "{mode: model, source: hcnetsdk, host: door, password: example, ptz: true}"
         )
-        dispatcher.sdk_controls = {"door": Mock()}
+        dispatcher.native_ptz = {"door": Mock()}
         dispatcher.onvif = Mock()
-        dispatcher._on_ptz_command("door", b"MOVE_LEFT")
-        dispatcher.sdk_controls["door"].ptz.assert_called_once_with("move_left")
+        with patch("frigate.comms.dispatcher.asyncio.run_coroutine_threadsafe") as run:
+            dispatcher._on_ptz_command("door", b"MOVE_LEFT")
+        dispatch = dispatcher.native_ptz["door"].dispatch
+        dispatch.assert_called_once_with("move_left")
+        run.assert_called_once_with(dispatch.return_value, dispatcher.onvif.loop)
         dispatcher.onvif.handle_command.assert_not_called()
+
+    def test_removed_sdk_options_are_rejected(self):
+        for option in (
+            {"source": "ezviz"},
+            {"ezviz_local": True},
+            {"ezviz_talk": True},
+            {"ezviz_ptz": True},
+        ):
+            with self.subTest(option=option), self.assertRaises(ValidationError):
+                CameraEventsConfig(
+                    mode="model", host="cam", password="example", **option
+                )
 
     def test_invalid_settings(self):
         for settings in (
             {"source": "yi_mqtt", "topic_prefix": "a/#"},
             {"source": "yi_mqtt", "topic_prefix": "a", "person": True},
             {
-                "source": "ezviz",
+                "source": "hcnetsdk",
                 "host": "cam",
                 "password": "example",
                 "person": True,
                 "motion_as_person": True,
             },
             {
-                "source": "ezviz",
+                "source": "hcnetsdk",
                 "host": "cam",
                 "password": "example",
                 "motion": False,
@@ -120,8 +135,10 @@ class TestSelection(unittest.TestCase):
                 "password": "example",
                 "motion_as_person": True,
             },
-            {"source": "yi_mqtt", "topic_prefix": "a", "ezviz_talk": True},
-            {"source": "frigate", "ezviz_ptz": True},
+            {"source": "yi_mqtt", "topic_prefix": "a", "talk": True},
+            {"source": "frigate", "ptz": True},
+            {"source": "frigate", "talk": True, "host": "cam", "password": "test"},
+            {"source": "onvif", "sdk_local": True, "host": "cam", "password": "test"},
             {"source": "hikvision", "host": "cam"},
             {
                 "source": "hikvision",
@@ -137,9 +154,11 @@ class TestSelection(unittest.TestCase):
             config_for(YI)
 
     def test_sdk_controls_with_native_detection(self):
-        for key in ("ezviz_talk", "ezviz_ptz"):
+        for key in ("talk", "ptz"):
             config = config_for(
-                "{source: frigate, host: door, password: example, " + key + ": true}"
+                "{mode: model, source: hcnetsdk, host: door, password: example, "
+                + key
+                + ": true}"
             )
             camera = config.cameras["door"]
             self.assertTrue(camera.detect.enabled)
@@ -262,6 +281,33 @@ class TestLifecycle(unittest.TestCase):
                 camera.mqtt.enabled = False
                 self.processor.create_manual_event(payload)
                 self.assertEqual(len(self.published(topic)), 2)
+
+    def test_event_media_transition(self):
+        for source in ("hikvision", "onvif", "hcnetsdk", "yi_mqtt"):
+            with self.subTest(source=source):
+                config = (
+                    "{mode: camera, source: " + source + ", host: door, "
+                    "password: example, bindings: [{event: motion, label: motion}]}"
+                )
+                self.build(YI if source == "yi_mqtt" else config)
+                state = self.processor.camera_states["door"]
+                state.current_frame_time = 42.5
+                rule = "yi" if source == "yi_mqtt" else "motion"
+                self.send(rule, "motion", True)
+                self.send(rule, "motion", True, 101)
+                state.current_frame_time = 43
+                self.send(rule, "motion", False, 102)
+                start, end = map(json.loads, self.published("events"))
+                self.assertEqual((start["type"], end["type"]), ("new", "end"))
+                self.assertIsNone(start["before"]["snapshot"])
+                self.assertFalse(start["before"]["has_snapshot"])
+                self.assertFalse(start["before"]["has_clip"])
+                self.assertTrue(start["after"]["has_clip"])
+                self.assertTrue(start["after"]["has_snapshot"])
+                self.assertEqual(start["after"]["snapshot"], {"frame_time": 42.5})
+                self.assertEqual(start["after"], end["before"])
+                self.assertEqual(end["after"]["snapshot"], end["before"]["snapshot"])
+                self.assertIsNotNone(end["after"]["end_time"])
 
     def test_person_and_motion_independent(self):
         self.build()
@@ -438,7 +484,7 @@ class TestLifecycle(unittest.TestCase):
             ("yi", "{source: yi_mqtt, topic_prefix: room, motion_as_person: true}"),
             (
                 "sdk_motion",
-                "{source: ezviz, host: door, password: example, motion_as_person: true}",
+                "{source: hcnetsdk, host: door, password: example, motion_as_person: true}",
             ),
         ):
             with self.subTest(rule=rule):
@@ -477,9 +523,9 @@ class TestLifecycle(unittest.TestCase):
                 )
                 self.check_reviews()
 
-    def test_explicit_ezviz_human(self):
+    def test_explicit_sdk_human(self):
         self.build(
-            "{source: ezviz, host: camera, password: example, person: true, motion: false}"
+            "{source: hcnetsdk, host: camera, password: example, person: true, motion: false}"
         )
         self.send("sdk_motion", "motion", True)
         self.assertFalse(self.events.active)
@@ -491,7 +537,7 @@ class TestLifecycle(unittest.TestCase):
         self.assertEqual(self.published("door/person"), [1, 0])
 
     def test_alarm_timeout_and_disable(self):
-        self.build("{source: ezviz, host: camera, password: example}")
+        self.build("{source: hcnetsdk, host: camera, password: example}")
         self.send("sdk", "person", True)
         self.assertFalse(self.events.active)
         self.send("sdk", "motion", True)
@@ -538,6 +584,7 @@ class TestLifecycle(unittest.TestCase):
         state.current_frame_time = 0.0
         self.send("vmd", "motion", True)
         state.save_manual_event_image.assert_not_called()
+        self.assertIsNone(json.loads(self.published("events")[0])["after"]["snapshot"])
         self.assertFalse(
             json.loads(self.published("events")[0])["after"]["has_snapshot"]
         )

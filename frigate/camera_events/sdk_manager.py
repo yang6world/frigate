@@ -38,13 +38,10 @@ def _settings(controls: Controls) -> dict:
         "port": settings.port or 8000,
         "user": settings.user,
         "password": settings.password,
-        "arm": settings.source in ("ezviz", "hcnetsdk")
-        and getattr(settings, "receives", True),
-        "speed": getattr(settings, "ptz_speed", 4)
-        if getattr(settings, "ptz", False) and settings.source != "ezviz"
-        else 0,
-        "channel": getattr(settings, "channel", 1),
-        "local": settings.ezviz_local,
+        "arm": settings.receives,
+        "speed": settings.ptz_speed if settings.ptz else 0,
+        "channel": settings.channel,
+        "local": settings.sdk_local,
         "person": True,
         "ffmpeg": config.ffmpeg.ffmpeg_path,
     }

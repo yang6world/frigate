@@ -5,14 +5,17 @@ import ctypes as ct
 import threading
 import unittest
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call, patch
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
+from frigate.camera import PTZMetrics
 from frigate.camera_events.controls import Controls
 from frigate.camera_events.sdk_actions import Actions
+from frigate.comms.dispatcher import Dispatcher
 from frigate.config.camera.camera_events import CameraEventsConfig, configure_ptz
+from frigate.ptz.autotrack import PtzAutoTracker
 from frigate.ptz.hikvision import (
     capabilities,
     motion_status,
@@ -46,12 +49,10 @@ def camera(source="hikvision", **extra):
 
 class TestPTZ(unittest.IsolatedAsyncioTestCase):
     def test_provider_selection(self):
-        for source in ["hikvision", "hcnetsdk", "ezviz", "onvif"]:
+        for source in ["hikvision", "hcnetsdk", "onvif"]:
             cam = camera(source)
             self.assertEqual(cam.onvif.host, "127.0.0.1" if source == "onvif" else "")
-            self.assertEqual(
-                cam.camera_events.sdk_enabled, source in ("hcnetsdk", "ezviz")
-            )
+            self.assertEqual(cam.camera_events.sdk_enabled, source == "hcnetsdk")
         self.assertTrue(
             CameraEventsConfig(
                 source="hcnetsdk", host="cam", password="dummy"
@@ -60,8 +61,13 @@ class TestPTZ(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             camera(autotracking={"enabled": True, "zooming": "absolute"})
 
+    def test_device_default_speed_is_sdk_only(self):
+        self.assertEqual(camera("hcnetsdk", ptz_speed=0).camera_events.ptz_speed, 0)
+        with self.assertRaises(ValueError):
+            camera("hikvision", ptz_speed=0)
+
     def test_roundtrip(self):
-        for source in ("hikvision", "hcnetsdk", "onvif", "ezviz"):
+        for source in ("hikvision", "hcnetsdk", "onvif"):
             config = camera(source).camera_events
             self.assertEqual(
                 CameraEventsConfig.model_validate(config.model_dump()), config
@@ -243,6 +249,149 @@ class TestPTZ(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(metrics.motor_stopped.is_set())
         await tracker._move_to_preset("door", "home")
         self.assertFalse(cam.onvif.autotracking.enabled)
+
+    def create_tracker(self, source, request):
+        cam = camera(source, autotracking={"enabled": True, "required_zones": ["yard"]})
+        cam.onvif.autotracking.enabled_in_config = True
+        cam.detect = NS(fps=5)
+        sdk = NS(route=1) if source == "hcnetsdk" else None
+        driver = NativePTZ(cam, sdk)
+        driver.request = request
+        dispatcher = Dispatcher.__new__(Dispatcher)
+        dispatcher.config = NS(cameras={"door": cam})
+        dispatcher.native_ptz = {"door": driver}
+        dispatcher.onvif = NS(loop=asyncio.get_running_loop(), cams={})
+        dispatcher.ptz_metrics = {"door": PTZMetrics(autotracker_enabled=True)}
+        dispatcher.publish = Mock()
+        dispatcher.config_updater = Mock()
+        with patch("frigate.ptz.autotrack.CameraConfigUpdateSubscriber"):
+            return PtzAutoTracker(
+                dispatcher.config,
+                dispatcher.onvif,
+                dispatcher.ptz_metrics,
+                dispatcher,
+                threading.Event(),
+            )
+
+    async def test_native_fault_and_manual_recovery(self):
+        for source in ("hikvision", "hcnetsdk"):
+            with self.subTest(source=source):
+                replies = {
+                    "capabilities": capabilities(CAPS),
+                    "presets": presets(PRESETS),
+                    "status": False,
+                    "move_relative_0.3_0": True,
+                }
+                request = AsyncMock(side_effect=replies.get)
+                tracker = self.create_tracker(source, request)
+                dispatcher = tracker.dispatcher
+                control = tracker.onvif
+                state = "door/ptz_autotracker/state"
+                await asyncio.sleep(0)
+                await control.pending["door"]
+                self.assertTrue(tracker.autotracker_init["door"])
+                worker = tracker.move_threads["door"]
+                replies["status"] = None
+                await control.get_camera_status("door")
+                self.assertFalse(tracker.autotracker_init["door"])
+                self.assertTrue(worker.cancelled())
+                dispatcher.publish.assert_called_with(state, "OFF", retain=True)
+                dispatcher.publish.assert_any_call(
+                    "door/ptz_autotracker/active", "OFF", retain=False
+                )
+
+                # An unsuccessful retry must never acknowledge ON.
+                dispatcher.publish.reset_mock()
+                dispatcher._on_ptz_autotracker_command("door", "ON")
+                await asyncio.sleep(0)
+                await control.pending["door"]
+                dispatcher.publish.assert_called_with(state, "OFF", retain=True)
+                self.assertNotIn(
+                    call(state, "ON", retain=True), dispatcher.publish.call_args_list
+                )
+
+                replies["status"] = False
+                tracker._calibrate_camera = AsyncMock()
+                settings = tracker.config.cameras["door"].onvif.autotracking
+                settings.calibrate_on_startup = True
+                settings.movement_weights = "0, 1, 0.1, 0.1, 0.5, 0"
+                for _ in range(2):
+                    dispatcher._on_ptz_autotracker_command("door", "ON")
+                await asyncio.sleep(0)
+                await control.pending["door"]
+                self.assertTrue(tracker.autotracker_init["door"])
+                self.assertTrue(tracker.ptz_metrics["door"].autotracker_enabled.value)
+                dispatcher.publish.assert_called_with(state, "ON", retain=True)
+                tracker._calibrate_camera.assert_not_called()
+                self.assertEqual(tracker.move_coefficients["door"], [0.1, 0.5])
+                self.assertEqual(request.await_args_list.count(call("capabilities")), 3)
+                await control._move_relative("door", 0.3, 0, 0, 1)
+                request.assert_awaited_with("move_relative_0.3_0")
+                dispatcher._on_ptz_autotracker_command("door", "OFF")
+                await asyncio.sleep(0)
+                self.assertFalse(tracker.move_threads)
+                dispatcher.publish.assert_called_with(state, "OFF", retain=True)
+
+    async def test_native_startup_failure_can_retry_without_restarting(self):
+        replies = {"capabilities": [], "presets": presets(PRESETS), "status": False}
+        tracker = self.create_tracker("hikvision", AsyncMock(side_effect=replies.get))
+        await asyncio.sleep(0)
+        await tracker.onvif.pending["door"]
+        events = tracker.config.cameras["door"].camera_events
+        self.assertFalse(events._tracking_ready)
+        tracker.dispatcher.publish.assert_called_with(
+            "door/ptz_autotracker/state", "OFF", retain=True
+        )
+        replies["capabilities"] = capabilities(CAPS)
+        tracker.dispatcher._on_ptz_autotracker_command("door", "ON")
+        await asyncio.sleep(0)
+        await tracker.onvif.pending["door"]
+        self.assertTrue(events._tracking_ready)
+        tracker.onvif.disable("door")
+        self.assertFalse(events._tracking_ready)
+
+    async def test_off_discards_inflight_preset_status(self):
+        replies = {
+            "capabilities": capabilities(CAPS),
+            "presets": presets(PRESETS),
+            "status": False,
+        }
+        request = AsyncMock(side_effect=replies.get)
+        tracker = self.create_tracker("hikvision", request)
+        await asyncio.sleep(0)
+        await tracker.onvif.pending["door"]
+        waiting = asyncio.Event()
+        resume = asyncio.Event()
+
+        async def read_status(operation):
+            self.assertEqual(operation, "status")
+            waiting.set()
+            await resume.wait()
+            return False
+
+        request.side_effect = read_status
+        move = asyncio.create_task(tracker.onvif._move_to_preset("door", "home"))
+        await asyncio.wait_for(waiting.wait(), timeout=1)
+        tracker.onvif.set_enabled("door", False)
+        resume.set()
+        await move
+        self.assertNotIn(call("preset_2"), request.await_args_list)
+        self.assertTrue(tracker.ptz_metrics["door"].motor_stopped.is_set())
+
+    async def test_off_cancels_pending_initialization(self):
+        tracker = self.create_tracker("hcnetsdk", AsyncMock(return_value=None))
+        tracker.native_ptz["door"].sdk.route = None
+        await asyncio.sleep(0)
+        task = tracker.onvif.pending["door"]
+        tracker.dispatcher._on_ptz_autotracker_command("door", "OFF")
+        await asyncio.sleep(0)
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse(tracker.onvif.pending)
+        self.assertFalse(tracker.autotracker_init["door"])
+        tracker.dispatcher.publish.assert_called_with(
+            "door/ptz_autotracker/state", "OFF", retain=True
+        )
 
     async def test_no_feedback_no_tracking(self):
         cam = camera()

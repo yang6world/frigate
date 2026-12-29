@@ -21,7 +21,7 @@ events publish a retained JPEG on `<prefix>/<camera>/person/snapshot`
 when MQTT snapshots are enabled and no zones are required.
 
 Keep the detect stream for preview and snapshots. None of these choices
-disables FFmpeg, live view, recording, or separately enabled EZVIZ controls.
+disables FFmpeg, live view, recording, or separately enabled HCNetSDK controls.
 Recordings still depend on the configured recording policies. In Off mode
 there are no video detections to retain, so use continuous recording if needed.
 
@@ -49,11 +49,11 @@ camera_events:
     timeout: 10
 ```
 
-- Use `hikvision` for ISAPI, `hcnetsdk` for direct Hikvision SDK login,
-  `ezviz` for EZVIZ SDK login, or `onvif` for ONVIF. Each uses its own
-  event connection settings. ISAPI and SDK never need an ONVIF login.
-  The SDK uses its existing isolated process, including for XML queries.
-  The legacy `ezviz_ptz` switch continues to provide basic controls.
+- Use `hikvision` for ISAPI, `hcnetsdk` for Hikvision or EZVIZ devices,
+  or `onvif` for ONVIF. ISAPI and HCNetSDK work without an ONVIF login.
+  Both SDK login methods share one isolated process, including XML queries.
+  For HCNetSDK, set `ptz_speed: 0` to use the device default. Speeds 1–7
+  use the speed-specific command. ISAPI accepts 1–7 only.
   ONVIF event connections read the camera UTC time for authentication
   when available. Neither the device clock nor the host clock is changed.
 - Live controls and the existing MQTT PTZ topic accept direction, stop,
@@ -114,12 +114,13 @@ cameras:
     camera_events:
       mode: hybrid
       hybrid: assist
-      source: ezviz
+      source: hcnetsdk
       host: 192.0.2.11
-      ezviz_local: true
+      sdk_local: true
       password: "{FRIGATE_H6C_VERIFICATION_CODE}"
-      ezviz_ptz: true
-      ezviz_talk: true
+      ptz: true
+      ptz_speed: 0
+      talk: true
       bindings:
         - {event: motion, label: motion}
         - {event: motion, label: person}
@@ -153,7 +154,7 @@ cameras:
   and the multipart alert stream. Port 0 selects 80 or 443 with HTTPS.
   Enable rule uploads on the camera and match the video input channel.
   Unclassified area and line alarms do not imply a person or vehicle.
-- **EZVIZ** queries alarm and smart capabilities on the shared SDK login.
+- **HCNetSDK** queries alarm and smart capabilities on the shared SDK login.
   V41 arming requests V40 motion classification. The worker also accepts
   positive people counts and ISAPI alarm payloads. Firmware may provide only
   motion. Check the observed targets before relying on camera classification.
@@ -176,9 +177,9 @@ cameras:
   synchronization where supported. Events missed while offline cannot
   always be recovered. Correct rejected credentials before restarting.
 
-### HCNetSDK and EZVIZ alarms
+### HCNetSDK alarms
 
-Use `source: hcnetsdk` or `source: ezviz` in camera or hybrid mode.
+Use `source: hcnetsdk` in camera or hybrid mode.
 Trigger a rule and refresh the observed events before mapping it. Existing
 `person`, `sdk_person` and `motion` bindings keep their meanings. To include
 all binary motion classes in the motion sensor, use this mapping:
@@ -278,16 +279,20 @@ A worker crash interrupts all SDK cameras. Frigate discards the old
 control routes and restarts the worker with the remaining cameras.
 Microphone sessions must be started again after a disconnect.
 
-## EZVIZ login and live controls
+## HCNetSDK login and live controls
+
+Set `source: hcnetsdk` for both login methods, including in model mode.
+Update older configurations manually before starting Frigate. The former
+EZVIZ provider and its dedicated control keys are no longer accepted.
 
 For a CS-H6c using [EZVIZ LAN login](https://blog.vikazhou.com/2026/10/13/ezviz-camera-backup-rtsp-to-hcnetsdk/),
-set `ezviz_local: true` and provide the original verification code as the
+set `sdk_local: true` and provide the original verification code as the
 password. The SDK process derives the local credential in memory and uses
 V30 login with EZ_LOCAL_USER. For devices using direct SDK credentials,
-leave `ezviz_local` off and set the SDK username and password. The worker
+leave `sdk_local` off and set the SDK username and password. The worker
 uses only the configured method.
 
-Enable `ezviz_ptz` and `ezviz_talk` separately. Keep the host, port and login
+Enable `ptz` and `talk` separately. Keep the host, port and login
 when switching to `mode: model` to use the same controls alongside model
 detection. The controls use HCNetSDK, with no ONVIF configuration or bridge.
 Remove any old ONVIF bridge entry and the separate go2rtc backchannel URL
@@ -295,7 +300,7 @@ when retiring the bridge. Keep the original video and audio stream.
 
 - The live direction buttons and the camera's MQTT PTZ topic support
   MOVE_LEFT, MOVE_RIGHT, MOVE_UP, MOVE_DOWN, and STOP. Each move stops
-  after two seconds if a STOP command is lost. No presets or zoom are advertised.
+  after two seconds if a STOP command is lost. Presets and zoom depend on the device.
 - Open the Frigate live camera over HTTPS and allow microphone access.
   Live playback supplies the camera sound. An authorized, camera-scoped
   WebSocket carries microphone audio to the same SDK worker. Only one
@@ -335,12 +340,18 @@ With the default MQTT prefix, check the following in Home Assistant.
 | Topic | Expected behavior |
 | --- | --- |
 | `frigate/entrance/motion` | ON and OFF for a motion alarm |
+| `frigate/entrance/motion/state` | In camera, hybrid and off modes, ON only during high-accuracy hybrid detection with detection enabled |
+| `frigate/entrance/ptz_autotracker/state` | Native tracking reports OFF on failure. Send ON to `ptz_autotracker/set` to retry after recovery |
 | `frigate/entrance/person` and `frigate/entrance/person/active` | Binary occupancy, 1 or 0 |
 | `frigate/entrance/person/snapshot` | Retained full-frame JPEG at the start of each person alarm, including motion converted to person |
 | `frigate/driveway/car` and `frigate/driveway/car/active` | Vehicle occupancy for a camera mapped to car |
 | `frigate/driveway/car/snapshot` | Latest vehicle JPEG when mapped to car |
 | `frigate/events` | One new/end pair per alarm, with a stable `after.id`, `after.label` and `after.source` |
 | `frigate/reviews` | Review new/update/end with associated event IDs, when recording and review are enabled |
+
+On a new camera event, `before` has no media. The `after.snapshot` value
+contains the image frame time or is null when no image was saved. The end
+message retains the original image time and updates the event end time.
 
 Object snapshots use the same frame as the event image. MQTT can draw
 a valid camera or model box when `bounding_box` is enabled. They respect

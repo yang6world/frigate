@@ -108,6 +108,7 @@ class Dispatcher:
             if camera.enabled_in_config and camera.camera_events.sdk_enabled
         }
         self.native_ptz = native_controllers(config, self.sdk_controls)
+        self.native_tracking = None
         for comm in self.comms:
             if hasattr(comm, "sdk_controls"):
                 comm.sdk_controls = self.sdk_controls
@@ -516,6 +517,9 @@ class Dispatcher:
         The field mutations and gates mirror the _on_*_command handlers; keep
         the two in sync if a tracked toggle is added or its gate changes.
         """
+        for name in getattr(self, "native_ptz", {}):
+            self._sync_native_tracking(name)
+
         state = self._runtime_state.load()
 
         for camera_name, features in state.items():
@@ -565,6 +569,8 @@ class Dispatcher:
                         camera.detect,
                     )
                     self._runtime_state.set(camera_name, "detect", enabled)
+            if camera.camera_events.precision:
+                self._on_motion_command(camera_name, payload)
             state = "ON" if camera.detect.enabled else "OFF"
             self.publish(f"{camera_name}/detect/state", state, retain=True)
             return
@@ -627,8 +633,10 @@ class Dispatcher:
 
     def _on_motion_command(self, camera_name: str, payload: str) -> None:
         """Callback for motion topic."""
-        if self.config.cameras[camera_name].camera_events.external is True:
-            self.publish(f"{camera_name}/motion/state", "OFF", retain=True)
+        camera = self.config.cameras[camera_name]
+        if camera.camera_events.external is True:
+            state = camera.camera_events.motion_state(camera.detect.enabled)
+            self.publish(f"{camera_name}/motion/state", state, retain=True)
             return
         detect_settings = self.config.cameras[camera_name].detect
         motion_settings = self.config.cameras[camera_name].motion
@@ -679,6 +687,23 @@ class Dispatcher:
         """Callback for ptz_autotracker topic."""
         ptz_autotracker_settings = self.config.cameras[camera_name].onvif.autotracking
 
+        if camera_name in self.native_ptz:
+            if (
+                payload not in ("ON", "OFF")
+                or not ptz_autotracker_settings.enabled_in_config
+            ):
+                return
+            if self.native_tracking is None:
+                # MQTT can connect before the tracker starts.
+                ptz_autotracker_settings.enabled = payload == "ON"
+                self.ptz_metrics[camera_name].autotracker_enabled.value = False
+                self.publish(f"{camera_name}/ptz_autotracker/state", "OFF", retain=True)
+            else:
+                self.onvif.loop.call_soon_threadsafe(
+                    self.native_tracking.set_enabled, camera_name, payload == "ON"
+                )
+            return
+
         if payload == "ON":
             if not self.config.cameras[
                 camera_name
@@ -699,9 +724,24 @@ class Dispatcher:
                 self.ptz_metrics[camera_name].start_time.value = 0
                 ptz_autotracker_settings.enabled = False
 
+        self.publish_autotracker_state(camera_name, payload)
+
+    def _sync_native_tracking(self, name: str) -> None:
+        """A hot reload replaces the MQTT config while PTZ keeps its live camera."""
+        camera = self.config.cameras.get(name)
+        live = self.native_ptz[name].camera
+        if camera is not None and camera is not live:
+            camera.camera_events._tracking_ready = live.camera_events._tracking_ready
+            camera.onvif.autotracking.enabled = live.onvif.autotracking.enabled
+
+    def publish_autotracker_state(self, camera_name: str, payload: str) -> None:
+        if camera_name not in self.config.cameras:
+            return
+        if camera_name in self.native_ptz:
+            self._sync_native_tracking(camera_name)
         self.config_updater.publish_update(
             CameraConfigUpdateTopic(CameraConfigUpdateEnum.autotracking, camera_name),
-            ptz_autotracker_settings,
+            self.config.cameras[camera_name].onvif.autotracking,
         )
         self.publish(f"{camera_name}/ptz_autotracker/state", payload, retain=True)
 
@@ -885,11 +925,6 @@ class Dispatcher:
                     asyncio.run_coroutine_threadsafe(
                         controller.dispatch(preset), self.onvif.loop
                     )
-                return
-            if settings.ezviz_ptz:
-                controls = self.sdk_controls.get(camera_name)
-                if not controls or not controls.ptz(preset):
-                    logger.warning("SDK PTZ unavailable for %s", camera_name)
                 return
             if "preset" in preset:
                 command = OnvifCommandEnum.preset

@@ -30,7 +30,7 @@ export function EventBindings(props: FieldProps) {
           "https",
           "user",
           "password",
-          "ezviz_local",
+          "sdk_local",
           "onvif_source",
         ];
   const changed = fields.some(

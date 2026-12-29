@@ -9,7 +9,9 @@ logger = logging.getLogger(__name__)
 
 
 class TrackingControl:
-    def __init__(self, onvif, native, metrics):
+    def __init__(self, onvif, native, metrics, tracker=None):
+        self.tracker = tracker
+        self.pending: dict[str, asyncio.Task] = {}
         self.original = onvif
         self.native = native
         self.metrics = metrics
@@ -20,8 +22,50 @@ class TrackingControl:
         self.stable = {}
         self.await_change = set()
 
+    def set_enabled(self, name, enabled, startup=False):
+        """Serialize native startup and MQTT toggles on the PTZ loop."""
+        if not enabled:
+            self.disable(name)
+            return
+        if name in self.pending:
+            return
+        if self.cams[name]["init"] and self.tracker.autotracker_init.get(name):
+            self.tracker.dispatcher.publish_autotracker_state(name, "ON")
+            return
+        self.pending[name] = asyncio.create_task(self._setup(name, startup))
+
+    async def _setup(self, name, startup):
+        camera = self.native[name].camera
+        try:
+            # A previous failure may have cached an empty capability response.
+            self.native[name].expires = 0
+            # Calibration writes comma-separated weights back to the live config.
+            tracking = camera.onvif.autotracking
+            if isinstance(tracking.movement_weights, str):
+                tracking.movement_weights = tracking.validate_weights(
+                    tracking.movement_weights
+                )
+            await self.tracker._autotracker_setup(camera, name, startup=startup)
+            if not self.cams[name]["init"] or not self.tracker.autotracker_init[name]:
+                if name in self.pending:
+                    self.disable(name)
+                return
+            camera.onvif.autotracking.enabled = True
+            camera.camera_events._tracking_ready = True
+            self.metrics[name].autotracker_enabled.value = True
+            self.tracker.dispatcher.publish_autotracker_state(name, "ON")
+        except Exception:
+            logger.exception("Failed to initialize native tracking for %s", name)
+            self.disable(name)
+        finally:
+            if self.pending.get(name) is asyncio.current_task():
+                self.pending.pop(name)
+
     async def moving(self, name):
+        session = self.cams[name]
         status = await self.native[name].request("status")
+        if session is not self.cams[name]:
+            return None
         if not isinstance(status, list):
             return status
         previous = self.positions.get(name)
@@ -70,27 +114,50 @@ class TrackingControl:
         return self.cams[name]["init"]
 
     def disable(self, name):
+        task = self.pending.pop(name, None)
+        if task and task is not asyncio.current_task():
+            task.cancel()
+        self.deadlines.pop(name, None)
+        self.positions.pop(name, None)
+        self.stable.pop(name, None)
+        self.await_change.discard(name)
+        self.cams[name] = {"init": False}
         camera = self.native[name].camera
+        camera.camera_events._tracking_ready = False
         camera.onvif.autotracking.enabled = False
         metrics = self.metrics[name]
         metrics.autotracker_enabled.value = False
+        metrics.start_time.value = 0
         metrics.stop_time.value = metrics.frame_time.value
         metrics.motor_stopped.set()
         metrics.tracking_active.clear()
-        self.cams[name]["init"] = False
-        logger.warning("Disabling native autotracking after lost feedback for %s", name)
+        if self.tracker is not None:
+            self.tracker.autotracker_init[name] = False
+            self.tracker.calibrating[name] = False
+            if worker := self.tracker.move_threads.pop(name, None):
+                worker.cancel()
+            self.tracker.dispatcher.publish(
+                f"{name}/ptz_autotracker/active", "OFF", retain=False
+            )
+            self.tracker.dispatcher.publish_autotracker_state(name, "OFF")
 
     async def get_camera_status(self, name):
         if name not in self.native:
             return await self.original.get_camera_status(name)
         metrics = self.metrics[name]
+        session = self.cams[name]
         await asyncio.sleep(0.1)
+        if session is not self.cams[name]:
+            return
         moving = await self.moving(name)
+        if session is not self.cams[name]:
+            return
         if moving is None or (
             moving
             and time.monotonic()
             > self.deadlines.setdefault(name, time.monotonic() + 12)
         ):
+            logger.warning("Lost native tracking feedback for %s", name)
             self.disable(name)
         elif moving:
             if metrics.motor_stopped.is_set():
@@ -105,13 +172,21 @@ class TrackingControl:
 
     async def move(self, name, command):
         control = self.native[name]
-        if not control.camera.onvif.autotracking.enabled or not self.cams[name]["init"]:
+        session = self.cams[name]
+        if not control.camera.onvif.autotracking.enabled or not session["init"]:
             return
         state = await self.moving(name)
+        # OFF or a restart may have invalidated an in-flight status request.
+        if session is not self.cams[name]:
+            return
         if state is True:
             await self.get_camera_status(name)
             return
-        if state is None or not await control.command(command):
+        moved = state is not None and await control.command(command)
+        if session is not self.cams[name]:
+            return
+        if not moved:
+            logger.warning("Native tracking move failed for %s", name)
             self.disable(name)
             return
         if name in self.positions and not command.startswith("preset_"):

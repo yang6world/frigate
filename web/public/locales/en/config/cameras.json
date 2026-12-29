@@ -758,7 +758,8 @@
       "description": "Uses the camera credentials."
     },
     "ptz_speed": {
-      "label": "PTZ speed (1–7)"
+      "label": "PTZ speed",
+      "description": "Use 1–7, or 0 for the device default with HCNetSDK."
     },
     "ptz_zoom": {
       "label": "Show zoom even if unreported"
@@ -810,16 +811,12 @@
         "description": "Internal field to track whether autotracking was enabled in configuration."
       }
     },
-    "ezviz_ptz": {
-      "label": "EZVIZ PTZ",
-      "description": "PTZ is also available in model mode."
-    },
-    "ezviz_talk": {
-      "label": "EZVIZ two-way talk",
+    "talk": {
+      "label": "HCNetSDK two-way talk",
       "description": "Requires HTTPS. The SDK sends microphone audio. Live view supplies playback. Supports AAC and G.711."
     },
-    "ezviz_local": {
-      "label": "EZVIZ local login",
+    "sdk_local": {
+      "label": "EZVIZ verification code login",
       "description": "Enter the device verification code as the password. Turn off for SDK credentials."
     },
     "host": {

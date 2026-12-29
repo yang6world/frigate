@@ -9,8 +9,8 @@ from unittest.mock import Mock, call
 
 from frigate.camera_events import hcnetsdk as sdk
 from frigate.camera_events import sdk_alarms as alarms
-from frigate.camera_events.ezviz import sdk_path
 from frigate.camera_events.isapi import parse_alert
+from frigate.camera_events.sdk_manager import sdk_path
 
 
 class TestSDK(unittest.TestCase):

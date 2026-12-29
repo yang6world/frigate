@@ -173,8 +173,6 @@ async def camera_ptz_info(request: Request, camera_name: str):
                 controller.info(), request.app.onvif.loop
             )
             return JSONResponse(content=await asyncio.wrap_future(future))
-        if settings.ezviz_ptz:
-            return JSONResponse(content={"features": ["pt"], "presets": []})
         # Schedule get_camera_info in the OnvifController's event loop
         future = asyncio.run_coroutine_threadsafe(
             request.app.onvif.get_camera_info(camera_name), request.app.onvif.loop

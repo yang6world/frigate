@@ -91,7 +91,9 @@ class MqttClient(Communicator):
             )
             self.publish(
                 f"{camera_name}/motion/state",
-                "OFF" if camera.camera_events.external else "ON",
+                camera.camera_events.motion_state(camera.detect.enabled)
+                if camera.camera_events.external
+                else "ON",
                 retain=True,
             )
             self.publish(
@@ -99,9 +101,15 @@ class MqttClient(Communicator):
                 "ON" if camera.motion.improve_contrast else "OFF",
                 retain=True,
             )
+            tracking = camera.onvif.autotracking
+            tracking_enabled = (
+                camera.camera_events._tracking_ready and tracking.enabled
+                if camera.camera_events.control_provider != "onvif"
+                else tracking.enabled_in_config
+            )
             self.publish(
                 f"{camera_name}/ptz_autotracker/state",
-                "ON" if camera.onvif.autotracking.enabled_in_config else "OFF",
+                "ON" if tracking_enabled else "OFF",
                 retain=True,
             )
             self.publish(
@@ -298,7 +306,6 @@ class MqttClient(Communicator):
 
             if (
                 self.config.cameras[name].onvif.host
-                or self.config.cameras[name].camera_events.ezviz_ptz
                 or self.config.cameras[name].camera_events.ptz
             ):
                 self.client.message_callback_add(

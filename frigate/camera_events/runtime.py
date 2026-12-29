@@ -137,7 +137,11 @@ class CameraEvents:
             )
         message = {
             "type": "new" if end is None else "end",
-            "before": data,
+            "before": (
+                {**data, "snapshot": None, "has_snapshot": False, "has_clip": False}
+                if end is None
+                else data
+            ),
             "after": data
             if end is None
             else {**data, "end_time": end, "frame_time": end},
@@ -246,11 +250,16 @@ class CameraEvents:
                     Report(
                         camera, "__model", label, True, box=box, clock=time.monotonic()
                     ),
-                    model_frame=scan.frame,
+                    model_scan=scan,
                 )
 
     def _begin(
-        self, report: Report, label: str, frame: np.ndarray | None, scan: Scan | None
+        self,
+        report: Report,
+        label: str,
+        frame: np.ndarray | None,
+        frame_time: float,
+        scan: Scan | None,
     ) -> ActiveAlarm:
         camera, now = report.camera, report.received
         event_id = f"{now:.6f}-{secrets.token_hex(3)}"
@@ -307,6 +316,7 @@ class CameraEvents:
             "sub_label": None,
             "score": None,
             "top_score": None,
+            "snapshot": {"frame_time": frame_time} if has_snapshot else None,
             "has_snapshot": has_snapshot,
             "has_clip": self.processor.config.cameras[camera].record.enabled,
         }
@@ -356,7 +366,7 @@ class CameraEvents:
                     matches.add(key)
         return matches.pop() if len(matches) == 1 else rule
 
-    def _apply(self, report: Report, model_frame: np.ndarray | None = None) -> None:
+    def _apply(self, report: Report, model_scan: Scan | None = None) -> None:
         name, label, rule = report.camera, report.label, report.rule
         if name not in self.cameras:
             return
@@ -392,7 +402,7 @@ class CameraEvents:
             return
         # A rule can report both people and vehicles. A generic OFF closes
         # every target on that rule, while a classified OFF closes just one.
-        if report.active is False and settings.source in ("hcnetsdk", "ezviz"):
+        if report.active is False and settings.source == "hcnetsdk":
             rule = self._sdk_clear_rule(name, rule)
         holder = rule + "|" + label
         if report.active is False:
@@ -405,7 +415,7 @@ class CameraEvents:
                 if not alarm.deadlines:
                     self._end(key, report.received)
             return
-        model = model_frame is not None
+        model = model_scan is not None
         if model:
             outputs = [label]
         else:
@@ -420,7 +430,8 @@ class CameraEvents:
             limit = self.yi_limit.get(name, deadline)
             deadline = limit if report.active else min(limit, deadline)
         started = []
-        frame = model_frame
+        frame = model_scan.frame if model_scan else None
+        frame_time = model_scan.frame_time if model_scan else 0.0
         scan = None
         new = [o for o in outputs if (name, o) not in self.active]
         if not model and report.active and (new or settings.precision):
@@ -438,19 +449,18 @@ class CameraEvents:
                 )
             ):
                 try:
+                    frame_time = state.current_frame_time
                     frame = state.get_current_frame()
                 except (OSError, cv2.error):
                     logger.exception("Unable to read camera alarm frame for %s", name)
                 if need_scan and frame is not None:
-                    scan = self.scans.request(
-                        name, frame, state.current_frame_time, motion=not new
-                    )
+                    scan = self.scans.request(name, frame, frame_time, motion=not new)
         for output in outputs:
             alarm = self.active.get((name, output))
             if alarm is None:
                 if report.active is None:
                     continue
-                alarm = self._begin(report, output, frame, scan)
+                alarm = self._begin(report, output, frame, frame_time, scan)
                 started.append((output, alarm))
             alarm.deadlines[holder] = deadline
             if scan and settings.precision and output != "motion" and output in new:
