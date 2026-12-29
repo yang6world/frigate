@@ -15,6 +15,7 @@ from frigate.camera_events import ezviz
 from frigate.camera_events import hcnetsdk as sdk
 from frigate.camera_events.controls import Controls
 from frigate.camera_events.inputs import NetworkInputs
+from frigate.camera_events.sdk_alarms import COMM_ALARM
 from frigate.camera_events.sdk_worker import Device, Worker
 
 
@@ -51,7 +52,7 @@ class TestSharedWorker(unittest.TestCase):
             callback = native.NET_DVR_SetDVRMessageCallBack_V31.call_args.args[0]
             source = sdk.Alarmer(user_id_valid=1, user_id=user)
             value = ct.c_uint32(3)
-            callback(sdk.COMM_ALARM, ct.byref(source), ct.byref(value), 4, None)
+            callback(COMM_ALARM, ct.byref(source), ct.byref(value), 4, None)
 
         def commands():
             self.assertEqual(next_message(), (None, "initialized"))

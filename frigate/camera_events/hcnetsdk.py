@@ -2,8 +2,13 @@
 
 import ctypes as ct
 import hashlib
+import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+
+from .sdk_alarms import Alarm, read_alarm
+
+logger = logging.getLogger(__name__)
 
 # HCNetSDK.h uses 32-bit LONG and DWORD even on LP64.
 _LONG = ct.c_int32
@@ -19,11 +24,25 @@ EXCEPTION_ALARM = 0x8002
 EXCEPTION_RELOGIN_FAILED = 0x8044
 EXCEPTION_ALARM_RECONNECT_CLOSED = 0x8046
 
-COMM_ALARM = 0x1100
-COMM_ALARM_V30 = 0x4000
-COMM_ALARM_V40 = 0x4007
-COMM_ISAPI_ALARM = 0x6009
-COMM_PEOPLE_DETECTION_UPLOAD = 0x4014
+NET_DVR_LOCAL_CFG_TYPE_GENERAL = 17
+
+
+def _separate_pictures(sdk: ct.CDLL) -> None:
+    """Request XML/JSON without binary attachments, preserving SDK defaults."""
+    # NET_DVR_LOCAL_GENERAL_CFG.byAlarmJsonPictureSeparate is byte 3.
+    settings = (ct.c_ubyte * 256)()
+    try:
+        if sdk.NET_DVR_GetSDKLocalCfg(
+            NET_DVR_LOCAL_CFG_TYPE_GENERAL, ct.byref(settings)
+        ):
+            settings[3] = 1
+            if sdk.NET_DVR_SetSDKLocalCfg(
+                NET_DVR_LOCAL_CFG_TYPE_GENERAL, ct.byref(settings)
+            ):
+                return
+    except (AttributeError, OSError):
+        pass
+    logger.debug("SDK alarm picture separation unavailable")
 
 
 class Alarmer(ct.Structure):
@@ -70,52 +89,12 @@ class SetupAlarm(ct.Structure):
     ]
 
 
-class IsapiAlarm(ct.Structure):
-    """NET_DVR_ALARM_ISAPI_INFO, excluding pointed-to images."""
-
-    _fields_ = [
-        ("data", _POINTER),
-        ("length", _DWORD),
-        ("format", ct.c_ubyte),
-        ("pictures", ct.c_ubyte),
-        ("reserved", ct.c_ubyte * 2),
-        ("images", _POINTER),
-        ("reserved1", ct.c_ubyte * 32),
-    ]
-
-
 class SDKError(Exception):
     """Expose only the SDK operation and numeric error code."""
 
     def __init__(self, operation: str, code: int) -> None:
         self.code = code
         super().__init__(f"{operation} failed (SDK error {code})")
-
-
-def read_alarm(command: int, data: int, length: int) -> int | bytes | str | None:
-    """Copy an alarm type or ISAPI payload before the native callback returns."""
-    if not data:
-        return None
-    if command in (COMM_ALARM, COMM_ALARM_V30, COMM_ALARM_V40):
-        if length >= ct.sizeof(_DWORD):
-            kind = _DWORD.from_address(data).value
-            # NET_DVR_ALARMINFO_V40, struAlarmChannel.byTarget.
-            if command == COMM_ALARM_V40 and kind == 3 and length > 25:
-                target = ct.c_ubyte.from_address(data + 25).value
-                return {1: "person", 2: "car", 3: "animal"}.get(target, kind)
-            return kind
-    elif command == COMM_PEOPLE_DETECTION_UPLOAD:
-        # NET_DVR_PEOPLE_DETECTION_RESULT contains eight 56-byte regions.
-        # Only the byNumber field represents actual people in that region.
-        if length >= 160 + 8 * 56 and any(
-            ct.c_ubyte.from_address(data + 161 + index * 56).value for index in range(8)
-        ):
-            return "person"
-    elif command == COMM_ISAPI_ALARM and length >= ct.sizeof(IsapiAlarm):
-        alarm = IsapiAlarm.from_address(data)
-        if alarm.data and alarm.format in (1, 2) and 0 < alarm.length <= 1024 * 1024:
-            return ct.string_at(alarm.data, alarm.length).rstrip(b"\0")
-    return None
 
 
 class Ability(ct.Structure):
@@ -176,7 +155,7 @@ def _check(sdk: ct.CDLL, operation: str, success: bool) -> None:
 @contextmanager
 def initialize(
     sdk: ct.CDLL,
-    receive: Callable[[int, int | bytes | str], None],
+    receive: Callable[[int, Alarm], None],
     exception: Callable[[int, int], None],
 ) -> Iterator[None]:
     """Own the process-wide callbacks until every camera has logged out."""
@@ -203,6 +182,7 @@ def initialize(
     )
     _check(sdk, "Init", sdk.NET_DVR_Init())
     try:
+        _separate_pictures(sdk)
         _check(sdk, "SetConnectTime", sdk.NET_DVR_SetConnectTime(3000, 1))
         _check(sdk, "SetReconnect", sdk.NET_DVR_SetReconnect(5000, 1))
         _check(

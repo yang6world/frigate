@@ -11,7 +11,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .controls import Controls
-from .isapi import parse_alert
 
 logger = logging.getLogger(__name__)
 AlarmHandler = Callable[..., None]
@@ -29,17 +28,6 @@ def sdk_path(machine: str) -> Path:
     else:
         raise RuntimeError(f"Unsupported HCNetSDK architecture: {machine}")
     return SDK_ROOT / arch / "libhcnetsdk.so"
-
-
-def decode_alarm(alarm: int | bytes | str) -> tuple | None:
-    """Keep explicit human alarms independent of plain motion."""
-    if alarm == 3:
-        return "sdk_motion", "motion", True
-    if alarm in ("person", "car", "animal"):
-        return f"sdk_{alarm}", str(alarm), True
-    if isinstance(alarm, bytes):
-        return parse_alert(alarm, 1)
-    return None
 
 
 def _settings(controls: Controls) -> dict:

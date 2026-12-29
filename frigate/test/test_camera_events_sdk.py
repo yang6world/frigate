@@ -8,7 +8,9 @@ from contextlib import chdir
 from unittest.mock import Mock, call
 
 from frigate.camera_events import hcnetsdk as sdk
-from frigate.camera_events.ezviz import decode_alarm, sdk_path
+from frigate.camera_events import sdk_alarms as alarms
+from frigate.camera_events.ezviz import sdk_path
+from frigate.camera_events.isapi import parse_alert
 
 
 class TestSDK(unittest.TestCase):
@@ -65,7 +67,7 @@ class TestSDK(unittest.TestCase):
         self.assertEqual(sdk.Login.user.offset, 132)
         self.assertEqual(sdk.Login.password.offset, 196)
         self.assertEqual(ct.sizeof(sdk.SetupAlarm), 20)
-        self.assertEqual(ct.sizeof(sdk.IsapiAlarm), 56)
+        self.assertEqual(ct.sizeof(alarms.IsapiAlarm), 56)
 
     def test_local_login_and_control_only(self):
         native = Mock()
@@ -88,24 +90,30 @@ class TestSDK(unittest.TestCase):
         payload[0] = 3
         for target in (0, 2, 1):
             payload[25] = target
-            alarm = sdk.read_alarm(sdk.COMM_ALARM_V40, address, len(payload))
-            self.assertEqual(
-                decode_alarm(alarm)[1], {0: "motion", 1: "person", 2: "car"}[target]
-            )
-        self.assertEqual(sdk.read_alarm(sdk.COMM_ALARM_V40, address, 25), 3)
-        self.assertIsNone(
-            sdk.read_alarm(sdk.COMM_PEOPLE_DETECTION_UPLOAD, address, len(payload))
+            alarm = sdk.read_alarm(alarms.COMM_ALARM_V40, address, len(payload))
+            self.assertEqual(alarm.label, {0: "motion", 1: "person", 2: "car"}[target])
+        self.assertEqual(sdk.read_alarm(alarms.COMM_ALARM_V40, address, 25).kind, 3)
+        payload[0] = 0
+        empty = sdk.read_alarm(
+            alarms.COMM_PEOPLE_DETECTION_UPLOAD, address, len(payload)
+        )
+        self.assertEqual(
+            (empty.rule, empty.label, empty.active), ("sdk_people", "person", False)
         )
         payload[161] = 2
         self.assertEqual(
-            sdk.read_alarm(sdk.COMM_PEOPLE_DETECTION_UPLOAD, address, len(payload)),
+            sdk.read_alarm(
+                alarms.COMM_PEOPLE_DETECTION_UPLOAD, address, len(payload)
+            ).label,
             "person",
         )
         self.assertEqual(
-            decode_alarm(b'{"eventType":"humanDetection","eventState":"active"}'),
+            parse_alert(b'{"eventType":"humanDetection","eventState":"active"}', 1),
             ("humandetection", "person", True),
         )
-        self.assertIsNone(decode_alarm(15))
+        payload[0] = 15
+        smart = sdk.read_alarm(alarms.COMM_ALARM_V30, address, len(payload))
+        self.assertEqual((smart.rule, smart.label), ("smartdetection", ""))
 
     def test_callbacks_and_cleanup(self):
         native = Mock()
@@ -114,7 +122,7 @@ class TestSDK(unittest.TestCase):
         received = []
         with (
             sdk.initialize(
-                native, lambda user, data: received.append((user, data)), Mock()
+                native, lambda user, data: received.append((user, data.kind)), Mock()
             ),
             sdk.login_device(native, "camera", 8000, "test", "fake") as session,
             sdk.arm_device(native, session, False),
@@ -123,16 +131,20 @@ class TestSDK(unittest.TestCase):
             source = ct.byref(alarmer)
             callback = native.NET_DVR_SetDVRMessageCallBack_V31.call_args.args[0]
             value = ct.c_uint32(3)
-            for command in (sdk.COMM_ALARM, sdk.COMM_ALARM_V30, sdk.COMM_ALARM_V40):
+            for command in (
+                alarms.COMM_ALARM,
+                alarms.COMM_ALARM_V30,
+                alarms.COMM_ALARM_V40,
+            ):
                 callback(command, source, ct.byref(value), 4, None)
-            callback(sdk.COMM_ALARM, source, ct.byref(value), 2, None)
-            callback(sdk.COMM_ALARM, source, None, 4, None)
+            callback(alarms.COMM_ALARM, source, ct.byref(value), 2, None)
+            callback(alarms.COMM_ALARM, source, None, 4, None)
             callback(0xFFFF, None, ct.byref(value), 4, None)
             value.value = 1
-            callback(sdk.COMM_ALARM, source, ct.byref(value), 4, None)
+            callback(alarms.COMM_ALARM, source, ct.byref(value), 4, None)
             alarmer.user_id_valid = 0
-            callback(sdk.COMM_ALARM, source, ct.byref(value), 4, None)
-            callback(sdk.COMM_ALARM, None, ct.byref(value), 4, None)
+            callback(alarms.COMM_ALARM, source, ct.byref(value), 4, None)
+            callback(alarms.COMM_ALARM, None, ct.byref(value), 4, None)
         self.assertEqual(received, [(0, 3), (0, 3), (0, 3), (0, 1)])
         self.assertEqual(
             native.method_calls[-3:],
@@ -145,15 +157,17 @@ class TestSDK(unittest.TestCase):
 
     def test_isapi_copies_bytes(self):
         body = ct.create_string_buffer(b"<event/>")
-        alarm = sdk.IsapiAlarm(data=ct.addressof(body), length=len(body), format=1)
+        alarm = alarms.IsapiAlarm(data=ct.addressof(body), length=len(body), format=1)
         payload = sdk.read_alarm(
-            sdk.COMM_ISAPI_ALARM, ct.addressof(alarm), ct.sizeof(alarm)
+            alarms.COMM_ISAPI_ALARM, ct.addressof(alarm), ct.sizeof(alarm)
         )
         body.value = b"changed"
-        self.assertEqual(payload, b"<event/>")
+        self.assertEqual(payload.body, b"<event/>")
         alarm.length = 0xFFFFFFFF
         self.assertIsNone(
-            sdk.read_alarm(sdk.COMM_ISAPI_ALARM, ct.addressof(alarm), ct.sizeof(alarm))
+            sdk.read_alarm(
+                alarms.COMM_ISAPI_ALARM, ct.addressof(alarm), ct.sizeof(alarm)
+            )
         )
 
     def test_failure_after_login(self):

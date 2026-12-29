@@ -1,5 +1,6 @@
 """Hikvision ISAPI alertStream transport and explicit target classification."""
 
+import asyncio
 import json
 import xml.etree.ElementTree as ET
 from collections.abc import AsyncIterator
@@ -54,7 +55,7 @@ def _fields(body: bytes) -> dict[str, list[str]]:
     return fields
 
 
-def alerts(body: bytes, channel: int) -> list[tuple]:
+def alerts(body: bytes, channel: int, *, sdk: bool = False) -> list[tuple]:
     """Keep each classified target, with a box only when it belongs to that target."""
     if not body or len(body) > MAX_MESSAGE:
         return []
@@ -70,10 +71,22 @@ def alerts(body: bytes, channel: int) -> list[tuple]:
     rule = first("eventtype")
     kind = rule.partition("-")[0]
     state = first("eventstate")
+    if sdk:
+        # Only accept explicit states. A missing state is not a recovery.
+        if state in ("start", "on"):
+            state = "active"
+        elif state in ("end", "stop", "off", "cleared"):
+            state = "inactive"
+        ids = set(fields.get("ruleid") or fields.get("regionid") or [])
+        if len(ids) == 1 and rule == kind and kind in SMART:
+            number = ids.pop()
+            if number.isdecimal() and len(number) <= 5:
+                rule = f"{kind}-{number}"
     if (
         (actual and actual != str(channel))
         or not valid_key(rule)
-        or kind in ("heartbeat", "videoloss")
+        or kind == "heartbeat"
+        or (kind == "videoloss" and not sdk)
         or state not in ("active", "inactive")
     ):
         return []
@@ -81,11 +94,18 @@ def alerts(body: bytes, channel: int) -> list[tuple]:
     labels = {target(value) for key in target_keys for value in fields.get(key, [])} - {
         ""
     }
-    if kind in HUMAN:
+    if kind in HUMAN or (sdk and kind == "humanrecognition"):
         labels.add("person")
     if kind in ("vehicledetection", "vehicle"):
         labels.add("car")
     if state == "inactive":
+        # An unrecognized class must not become an all-target clear.
+        if (
+            sdk
+            and not labels
+            and any(v for key in target_keys for v in fields.get(key, []))
+        ):
+            return []
         return [(rule, label, False) for label in sorted(labels or {""})]
     if not labels:
         labels.add("motion" if kind in MOTION else "")
@@ -158,17 +178,24 @@ async def discover(settings: "CameraEventsConfig") -> set[str]:
         f"/ISAPI/System/Video/inputs/channels/{channel}/motionDetection/capabilities",
         f"/ISAPI/Smart/LineDetection/{channel}/capabilities",
         f"/ISAPI/Smart/FieldDetection/{channel}/capabilities",
+        "/ISAPI/Smart/capabilities",
     ]
     found = set()
-    async with aiohttp.ClientSession(
-        timeout=aiohttp.ClientTimeout(total=2.5), middlewares=(auth,)
-    ) as session:
+    # Return partial results before the runtime's 15-second discovery deadline.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 14
+    async with aiohttp.ClientSession(middlewares=(auth,)) as session:
         for path in paths:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            timeout = aiohttp.ClientTimeout(total=min(2.5, remaining))
             try:
                 async with session.get(
-                    base.with_path(path), allow_redirects=False
+                    base.with_path(path), allow_redirects=False, timeout=timeout
                 ) as response:
-                    if response.status in (401, 403):
+                    # A 403 can mean invalidOperation or notSupport for this URL only.
+                    if response.status in (401, 423, 429):
                         break
                     if response.status == 200:
                         body = bytearray()

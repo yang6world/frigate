@@ -8,6 +8,8 @@ from unittest.mock import Mock, patch
 
 from frigate.camera_events.debug import Diagnostics, sanitize
 from frigate.camera_events.inputs import NetworkInputs, Report
+from frigate.camera_events.isapi import alerts
+from frigate.camera_events.sdk_alarms import COMM_ALARM, Alarm
 from frigate.camera_events.sdk_worker import Channel, Device
 from frigate.test import test_camera_events as lifecycle
 
@@ -16,6 +18,28 @@ class TestRecovery(unittest.TestCase):
     build = lifecycle.TestLifecycle.build
     send = lifecycle.TestLifecycle.send
     published = lifecycle.TestLifecycle.published
+
+    def test_isapi_sparse_human_reports_keep_one_event(self):
+        self.build()
+        # The camera reported human VMD 8.37 seconds apart, with a separate
+        # video-loss recovery message between them. Only human VMD renews it.
+        human = (
+            b"<event><eventType>VMD</eventType><eventState>active</eventState>"
+            b"<targetType>human</targetType></event>"
+        )
+        recovery = (
+            b"<event><eventType>videoloss</eventType>"
+            b"<eventState>inactive</eventState></event>"
+        )
+        for clock, body in ((100, human), (105, recovery), (108.37, human)):
+            for item in alerts(body, 1):
+                self.send(*item, clock=clock)
+            self.assertEqual(self.published("door/person"), [1])
+        self.send("vmd", "motion", True, 118)
+        self.assertEqual(self.published("door/person"), [1])
+        self.send("vmd", "motion", True, 119)
+        self.assertEqual(self.published("door/person"), [1, 0])
+        self.assertEqual(len(self.published("door/person/snapshot")), 1)
 
     def test_online_timeout_ignores_retained_replay(self):
         self.build(
@@ -164,9 +188,9 @@ class TestStreams(unittest.IsolatedAsyncioTestCase):
             emit,
         )
         channel.command(b"capture 600")
-        channel.alarm(3)
+        channel.alarm(Alarm(COMM_ALARM, 4, 3, (), "sdk_motion", "motion"))
         self.assertEqual([c.args[1] for c in emit.call_args_list], ["raw", "alarm"])
         channel.command(b"capture 0")
-        channel.alarm(3)
+        channel.alarm(Alarm(COMM_ALARM, 4, 3, (), "sdk_motion", "motion"))
         self.assertEqual(emit.call_count, 3)
         self.assertTrue(channel.commands.empty())

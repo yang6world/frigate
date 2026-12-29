@@ -176,6 +176,47 @@ cameras:
   synchronization where supported. Events missed while offline cannot
   always be recovered. Correct rejected credentials before restarting.
 
+### HCNetSDK and EZVIZ alarms
+
+Use `source: hcnetsdk` or `source: ezviz` in camera or hybrid mode.
+Trigger a rule and refresh the observed events before mapping it. Existing
+`person`, `sdk_person` and `motion` bindings keep their meanings. To include
+all binary motion classes in the motion sensor, use this mapping:
+
+```yaml
+bindings:
+  - {event: sdk_motion_any, label: motion}
+  - {event: person, label: person}
+  - {event: car, label: car}
+```
+
+| Report | Example mapping keys |
+| --- | --- |
+| Binary motion | `sdk_motion`, `sdk_person`, `sdk_car`, `sdk_animal`, `sdk_motion_any` |
+| Region occupancy | `sdk_people`, also matched by legacy `sdk_person` and `person` |
+| Behavior analysis | `linedetection`, `linedetection-2`, `fielddetection`, `regionentrance`, `regionexiting`, `loitering`, `falldown` |
+| Auxiliary and audio | `pir`, `wirelessalarm`, `callhelp`, `audioloss`, `audiosurge`, `audiodrop` |
+| Basic and device alarms | `alarminput`, `videoloss`, `tamperdetection`, `scenechangedetection`, `defocus`, `vandalproof`, `facedetection` |
+
+A binary behavior rule uses its reported numeric ID, including zero.
+A broad binding matches each ID. Only explicit targets provide class keys.
+No identity, face image, plate text or person count is stored. The worker
+requests separate SDK picture delivery and ignores attachments. It also
+accepts direct XML/JSON. Input filtering uses available channel numbers.
+Device-wide alarms and reports without a channel cannot distinguish NVR inputs.
+
+- Active SDK text reports renew their rule. An explicit inactive, stop,
+  end, off or cleared report releases it immediately. A class-specific
+  clear leaves other classes active. A smart rule clear missing its ID
+  can release a numbered rule only when unambiguous.
+- An empty eight-region people report releases occupancy immediately.
+  Binary motion and region occupancy hold independent references, even if
+  both map to person. An unnumbered VMD clear also releases corresponding
+  binary motion. The last reference ends the Frigate event.
+- Each binary motion report refreshes the camera's existing `timeout`
+  (10 seconds by default). Without an explicit end, the timeout runs from
+  the last report, regardless of the reporting interval.
+
 ### Inspect incoming events
 
 As an administrator, open camera event settings for a running provider,
@@ -183,7 +224,8 @@ then start event capture. The most recent 50 records per camera stay in
 memory for up to ten minutes. Closing the dialog leaves capture running.
 Clear empties the list. Stop discards the records and ends capture.
 The view shows redacted XML, JSON, Yi state messages and decoded SDK alarm
-codes. Binary alarm buffers, images and audio are excluded. Inspect any
+codes. Unknown binary commands show only diagnostic metadata such as the
+command number and buffer length. Binary buffers, images and audio are excluded. Inspect any
 remaining device-specific identifiers before sharing diagnostics.
 
 ### Hybrid behavior

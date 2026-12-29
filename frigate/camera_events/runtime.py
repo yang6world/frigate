@@ -341,6 +341,21 @@ class CameraEvents:
                     publish(f"{camera}/{label}", count, retain=False)
                     publish(f"{camera}/{label}/active", count, retain=False)
 
+    def _sdk_clear_rule(self, camera: str, rule: str) -> str:
+        """Resolve an OFF whose firmware omitted the sole active rule ID."""
+        if rule not in isapi.SMART:
+            return rule
+        matches = set()
+        for (name, _), alarm in self.active.items():
+            if name != camera:
+                continue
+            for item in alarm.deadlines:
+                key = item.partition("|")[0]
+                base, _, number = key.rpartition("-")
+                if key == rule or (base == rule and number.isdecimal()):
+                    matches.add(key)
+        return matches.pop() if len(matches) == 1 else rule
+
     def _apply(self, report: Report, model_frame: np.ndarray | None = None) -> None:
         name, label, rule = report.camera, report.label, report.rule
         if name not in self.cameras:
@@ -377,6 +392,8 @@ class CameraEvents:
             return
         # A rule can report both people and vehicles. A generic OFF closes
         # every target on that rule, while a classified OFF closes just one.
+        if report.active is False and settings.source in ("hcnetsdk", "ezviz"):
+            rule = self._sdk_clear_rule(name, rule)
         holder = rule + "|" + label
         if report.active is False:
             for key, alarm in list(self.active.items()):

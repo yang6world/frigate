@@ -14,9 +14,10 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 
 from . import hcnetsdk as sdk
-from .ezviz import decode_alarm, sdk_path
-from .isapi import alerts
+from .ezviz import sdk_path
+from .isapi import MOTION, alerts
 from .sdk_actions import Actions
+from .sdk_alarms import Alarm
 
 
 @dataclass(frozen=True, repr=False)
@@ -46,25 +47,50 @@ class Channel:
         self.commands: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.closed = False
         self.capture_until = 0.0
+        # Track binary targets for explicit VMD clears. The event runtime
+        # handles silent cameras using the configured timeout.
+        self.motion: set[str] = set()
 
-    def alarm(self, value: int | bytes | str) -> None:
-        if not self.closed and self.device.arm:
-            if self.loop.time() < self.capture_until:
-                body = (
-                    value
-                    if isinstance(value, bytes)
-                    else json.dumps({"alarm": value}).encode()
-                )
-                if len(body) > 32768:
-                    body = b'{"alarm":"oversized payload"}'
-                self.emit(self.name, "raw", base64.b64encode(body).decode())
-            if isinstance(value, bytes):
-                for item in alerts(value, self.device.channel):
-                    self.emit(self.name, "alarm", *item)
-                return
-            event = decode_alarm(value)
-            if event:
-                self.emit(self.name, "alarm", *event)
+    def _motion_end(self, label: str) -> None:
+        if label in self.motion:
+            self.motion.remove(label)
+            self.emit(self.name, "alarm", f"sdk_{label}", label, False)
+
+    def alarm(self, value: Alarm) -> None:
+        """Route copied notifications to the configured input and optional capture."""
+        if self.closed or not self.device.arm:
+            return
+        if value.channels and self.device.channel not in value.channels:
+            return
+        if self.loop.time() < self.capture_until:
+            body = (
+                value.body
+                or json.dumps(
+                    {
+                        "command": f"0x{value.command:04X}",
+                        "length": value.length,
+                        "alarm": value.kind,
+                        "channelID": value.channels,
+                        "eventType": value.rule,
+                        "target": value.label,
+                        "active": value.active if value.rule else None,
+                    }
+                ).encode()
+            )
+            if len(body) > 32768:
+                body = b'{"alarm":"oversized payload"}'
+            self.emit(self.name, "raw", base64.b64encode(body).decode())
+        if value.body:
+            for item in alerts(value.body, self.device.channel, sdk=True):
+                rule, label, active = item[:3]
+                self.emit(self.name, "alarm", *item)
+                if not active and rule in MOTION:
+                    for target in [label] if label else list(self.motion):
+                        self._motion_end(target)
+        elif value.rule:
+            if value.kind == 3 and value.rule.startswith("sdk_"):
+                self.motion.add(value.label)
+            self.emit(self.name, "alarm", value.rule, value.label, value.active)
 
     def command(self, data: bytes) -> None:
         if self.closed or (data.startswith(b"pcm ") and self.commands.qsize() >= 10):
@@ -78,6 +104,7 @@ class Channel:
         if self.closed:
             return
         self.closed = True
+        self.motion.clear()
         while not self.commands.empty():
             self.commands.get_nowait()
         self.commands.put_nowait(None)
@@ -95,7 +122,7 @@ class Worker:
         self.routes: dict[int, Channel] = {}
         self.ids = itertools.count(1)
 
-    def alarm(self, session: int, value: int | bytes | str) -> None:
+    def alarm(self, session: int, value: Alarm) -> None:
         with self.lock:
             if channel := self.sessions.get(session):
                 channel.loop.call_soon_threadsafe(channel.alarm, value)

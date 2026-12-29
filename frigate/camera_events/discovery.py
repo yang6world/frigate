@@ -11,6 +11,13 @@ def keys(rule: str, label: str) -> set[str]:
     base, _, suffix = rule.rpartition("-")
     if suffix.isdecimal() and base:
         result.add(base)
+        if label:
+            result.add(f"{base}:{label}")
+    if rule == "sdk_people":
+        # Existing bindings for the former shared rule must keep working.
+        result.update(("sdk_person", "sdk_person:person"))
+    if rule in ("sdk_motion", "sdk_person", "sdk_car", "sdk_animal"):
+        result.add("sdk_motion_any")
     if label:
         result.add(label)
         if rule != label:
