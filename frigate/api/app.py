@@ -610,9 +610,8 @@ def config_save(
         yaml_config.preserve_quotes = True
         full_config = yaml_config.load(StringIO(new_config))
 
-        parsed = FrigateConfig.parse_yaml(new_config)
-        if error := undiscovered(request.app.detected_frames_processor, parsed):
-            return JSONResponse({"success": False, "message": error}, status_code=400)
+        # Handwritten YAML can describe a provider that has not started yet.
+        FrigateConfig.parse_yaml(new_config)
 
     except ValidationError as e:
         error_message = []
@@ -1003,7 +1002,9 @@ def config_set(request: Request, body: AppConfigSetBody):
                         ),
                         status_code=400,
                     )
-                if error := undiscovered(request.app.detected_frames_processor, config):
+                if error := undiscovered(
+                    request.app.detected_frames_processor, config, old_raw_config
+                ):
                     with open(config_file, "w") as f:
                         f.write(old_raw_config)
                     return JSONResponse(

@@ -216,7 +216,11 @@ class TestModes(unittest.TestCase):
         )
         self.build(settings("off"))
         self.assertIsNone(
-            undiscovered(self.processor, lifecycle.config_for(settings("hybrid")))
+            undiscovered(
+                self.processor,
+                lifecycle.config_for(settings("hybrid")),
+                f"cameras:\n  door:\n    camera_events: {settings('off')}",
+            )
         )
 
     def test_sdk_and_yi_catalog(self):
@@ -259,16 +263,17 @@ class TestModes(unittest.TestCase):
 
     def test_only_discovered_bindings(self):
         self.build(settings(bindings="[]"))
+        saved = f"cameras:\n  door:\n    camera_events: {settings(bindings='[]')}"
         update = lifecycle.config_for(settings())
-        self.assertTrue(undiscovered(self.processor, update))
+        self.assertTrue(undiscovered(self.processor, update, saved))
         self.events.network._report("door", "vmd", "person", True)
         self.events.poll()
         self.assertFalse(self.published("events"))
-        self.assertTrue(undiscovered(self.processor, update))
+        self.assertTrue(undiscovered(self.processor, update, saved))
         self.events.catalog.add("door", ["car"])
-        self.assertIsNone(undiscovered(self.processor, update))
+        self.assertIsNone(undiscovered(self.processor, update, saved))
         update.cameras["door"].camera_events.host = "other"
-        self.assertTrue(undiscovered(self.processor, update))
+        self.assertTrue(undiscovered(self.processor, update, saved))
 
     def test_one_rule_multiple_outputs(self):
         self.build(

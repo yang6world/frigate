@@ -107,7 +107,7 @@ commands. Restrict MQTT command access with broker permissions.
 
 ## Discover and map events
 
-1. Choose **Camera** or **Hybrid** and enter the provider connection settings.
+1. In the Web settings, choose **Camera** or **Hybrid** and enter the provider connection settings.
    For a new device, save and restart without mappings. To change devices,
    remove the old mappings first. Discovery uses the running connection.
 2. Select **Read capabilities**. The admin endpoint returns only advertised
@@ -126,8 +126,10 @@ commands. Restrict MQTT command access with broker permissions.
    and `motion_as_person` is translated in memory. Explicit modes use
    `bindings` instead of those switches.
 
-The following examples illustrate saved mappings after discovery. Keep your
-FFmpeg and go2rtc configuration. Use Frigate secrets for the passwords.
+The YAML editor accepts mappings before the provider starts. It validates
+the protocol and fields without checking the running camera's event list.
+An unsupported event will never match. Keep your FFmpeg and go2rtc
+configuration. Use Frigate secrets for the passwords.
 
 ```yaml
 cameras:
@@ -190,6 +192,9 @@ cameras:
   Enable rule uploads on the camera and match the video input channel.
   Unclassified area and line alarms do not imply a person or vehicle.
 - **HCNetSDK** queries alarm and smart capabilities on the shared SDK login.
+  If motion is missing, it checks the channel's V40 and then V30 picture
+  configuration for enabled motion detection. This can discover `motion`
+  before the first alarm without implying person detection.
   V41 arming requests V40 motion classification. The worker also accepts
   positive people counts and ISAPI alarm payloads. Firmware may provide only
   motion. Check the observed targets before relying on camera classification.

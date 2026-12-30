@@ -36,6 +36,7 @@ class TestSDK(unittest.TestCase):
         for operation in (
             "GetLastError",
             "GetDeviceAbility",
+            "GetDVRConfig",
             "GetSTDAbility",
             "Login_V30",
             "Login_V40",
@@ -68,6 +69,45 @@ class TestSDK(unittest.TestCase):
         self.assertEqual(sdk.Login.password.offset, 196)
         self.assertEqual(ct.sizeof(sdk.SetupAlarm), 20)
         self.assertEqual(ct.sizeof(alarms.IsapiAlarm), 56)
+
+    def test_motion_discovery_from_picture_config(self):
+        native = Mock()
+        native.NET_DVR_GetDeviceAbility.return_value = 0
+        native.NET_DVR_GetSTDAbility.return_value = 0
+
+        def picture(session, command, channel, output, size, returned):
+            self.assertEqual((session, channel), (4, 2))
+            self.assertEqual(ct.c_uint32.from_buffer(output).value, size)
+            if command == 6179:
+                self.assertEqual(size, 77140)
+                output[41264] = v40_enabled
+                returned._obj.value = v40_length
+            else:
+                self.assertEqual((command, size), (1002, 7752))
+                output[6913] = 1
+                returned._obj.value = v30_length
+            return 1
+
+        native.NET_DVR_GetDVRConfig.side_effect = picture
+        for v40_length, v40_enabled, v30_length, expected, calls in (
+            (0, 0, 7752, {"motion"}, 2),  # H6c returns success but no V40 data.
+            (77140, 1, 0, {"motion"}, 1),
+            (77140, 0, 7752, set(), 1),
+            (41264, 1, 6913, set(), 2),
+        ):
+            with self.subTest(v40_length=v40_length, enabled=v40_enabled):
+                native.reset_mock()
+                self.assertEqual(sdk.capabilities(native, 4, 2), expected)
+                self.assertEqual(native.NET_DVR_GetDVRConfig.call_count, calls)
+
+        def xml(session, code, request, length, output, size):
+            output.value = b"<AlarmAbility><VMD>true</VMD></AlarmAbility>"
+            return 1
+
+        native.reset_mock()
+        native.NET_DVR_GetDeviceAbility.side_effect = xml
+        self.assertEqual(sdk.capabilities(native, 4, 2), {"motion"})
+        native.NET_DVR_GetDVRConfig.assert_not_called()
 
     def test_local_login_and_control_only(self):
         native = Mock()

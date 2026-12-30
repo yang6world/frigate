@@ -134,24 +134,38 @@ def preserve_bindings(updates: dict, old_yaml: str) -> None:
         updates[prefix + "bindings"] = [item.model_dump() for item in settings.bindings]
 
 
-def undiscovered(processor, config) -> str | None:
-    """Reject new bindings absent from the running device, preserving existing offline settings."""
+def undiscovered(processor, config, old_yaml: str) -> str | None:
+    """Validate new Web mappings against the running device, preserving saved YAML."""
+    from ruamel.yaml import YAML, YAMLError
+
+    from frigate.config.camera.camera_events import CameraEventsConfig
+
+    saved = None
     for name, camera in config.cameras.items():
         settings = camera.camera_events
         if not settings.bindings:
             continue
-        current = processor.camera_events.providers.get(name)
-        allowed = set()
-        if current and _camera_event_identity(current) == _camera_event_identity(
-            settings
-        ):
+        # A YAML save can precede a restart. Compare with the file under the
+        # config lock, not the previous generation of the running provider.
+        new = {(b.event, b.label) for b in settings.bindings}
+        try:
+            if saved is None:
+                saved = (YAML(typ="safe").load(old_yaml) or {}).get("cameras", {})
+            previous = CameraEventsConfig.model_validate(
+                saved.get(name, {}).get("camera_events", {})
+            )
+        except (YAMLError, ValueError, AttributeError):
+            previous = None
+        identity = _camera_event_identity(settings)
+        if previous and _camera_event_identity(previous) == identity:
+            new.difference_update((b.event, b.label) for b in previous.bindings)
+        if not new:
+            continue
+        active = processor.camera_events.cameras.get(name) if processor else None
+        if active and _camera_event_identity(active) == identity:
             known = processor.camera_events.catalog.read(name)
-            allowed.update(known["observed"])
-            allowed.update(known["declared"])
-            previous = {(b.event, b.label) for b in current.bindings}
-        else:
-            previous = set()
-        for b in settings.bindings:
-            if b.event not in allowed and (b.event, b.label) not in previous:
-                return f"Read the active camera's capabilities before mapping events for {name}"
+            allowed = set(known["observed"]) | set(known["declared"])
+            if all(event in allowed for event, _ in new):
+                continue
+        return f"Read the active camera's capabilities before mapping events for {name}"
     return None

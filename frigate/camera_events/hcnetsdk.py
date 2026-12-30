@@ -112,6 +112,28 @@ class Ability(ct.Structure):
     ]
 
 
+def _motion_enabled(sdk, session: int, channel: int) -> bool:
+    """Read the channel's motion switch when the alarm XML omits motion."""
+    # HCNetSDK 6.1.11.30 Linux: GET_PICCFG command, sizeof(PICCFG),
+    # offsetof(struMotion.byEnableHandleMotion) for V40 and V30.
+    for command, size, offset in ((6179, 77140, 41264), (1002, 7752, 6913)):
+        config = ct.create_string_buffer(size)
+        _DWORD.from_buffer(config).value = size
+        returned = _DWORD()
+        try:
+            ok = sdk.NET_DVR_GetDVRConfig(
+                session, command, channel, config, size, ct.byref(returned)
+            )
+        except (AttributeError, OSError):
+            continue
+        # H6c can report success for V40 without returning any data.
+        if ok and offset < returned.value <= size:
+            enabled = ct.c_ubyte.from_buffer(config, offset).value
+            if enabled in (0, 1):
+                return bool(enabled)
+    return False
+
+
 def capabilities(sdk, session: int, channel: int) -> set[str]:
     """Query alarm, smart and trigger XML on the existing login."""
     from .discovery import hik_capabilities
@@ -137,6 +159,8 @@ def capabilities(sdk, session: int, channel: int) -> set[str]:
                 result.update(hik_capabilities(output.value, channel))
         except (ValueError, AttributeError, OSError):
             continue
+    if "motion" not in result and _motion_enabled(sdk, session, channel):
+        result.add("motion")
     return result
 
 

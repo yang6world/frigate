@@ -218,6 +218,60 @@ class TestConfigSetWildcardPropagation(BaseTestHttp):
         return f.name
 
     @patch("frigate.api.app.find_config_file")
+    def test_yaml_mappings_before_provider_start(self, mock_find_config):
+        """YAML can bootstrap a camera. Web edits still require discovery."""
+        path = self._write_config_file()
+        self.addCleanup(os.unlink, path)
+        mock_find_config.return_value = path
+        app, _ = self._create_app_with_publisher()
+        with open(path) as stream:
+            yaml = stream.read().replace(
+                "  front_door:",
+                """  front_door:
+    camera_events:
+      mode: camera
+      source: yi_mqtt
+      topic_prefix: yi12cn/camera
+      bindings:
+        - {event: motion, label: person}
+        - {event: motion, label: motion}""",
+            )
+        with AuthTestClient(app) as client:
+
+            def save(text):
+                return client.post(
+                    "/config/save?save_option=saveonly",
+                    content=text,
+                    headers={"Content-Type": "text/plain"},
+                )
+
+            def edit(section):
+                return client.put(
+                    "/config/set",
+                    json={"config_data": {"cameras": {"front_door": section}}},
+                )
+
+            self.assertEqual(save(yaml).status_code, 200)
+            for invalid in (
+                yaml.replace("event: motion", "event: car"),
+                yaml.replace("label: person", "label: all"),
+            ):
+                self.assertEqual(save(invalid).status_code, 400)
+            self.assertEqual(edit({"detect": {"fps": 4}}).status_code, 200)
+            with open(path) as stream:
+                before = stream.read()
+            self.assertIn("label: person", before)
+            for change in (
+                {"bindings": [{"event": "motion", "label": "car"}]},
+                {"topic_prefix": "other/camera"},
+            ):
+                response = edit({"camera_events": change})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("capabilities", response.json()["message"])
+                with open(path) as stream:
+                    self.assertEqual(stream.read(), before)
+
+    @patch("frigate.api.app.find_config_file")
     def test_wildcard_detect_update_fans_out_to_all_cameras(self, mock_find_config):
         """config/cameras/*/detect fans out to all cameras."""
         config_path = self._write_config_file()
