@@ -43,13 +43,29 @@ class PointFrame(ct.Structure):
 
 def query(sdk, session, channel, operation):
     """Use the logged-in SDK channel, never a second HTTP connection."""
-    url = f"GET {read_path(channel, operation)}".encode()
+    return xml_exchange(sdk, session, read_path(channel, operation))
+
+
+def xml_exchange(sdk, session, path: str, body: bytes | None = None):
+    """Exchange XML on the existing private SDK session using internal paths."""
+    url = (("GET " if body is None else "PUT ") + path).encode()
+    data = ct.create_string_buffer(body) if body is not None else None
     request = XMLInput(
-        ct.sizeof(XMLInput), url, len(url), timeout=1500, send_timeout=1000
+        ct.sizeof(XMLInput),
+        url,
+        len(url),
+        ct.addressof(data) if data is not None else None,
+        len(body) if body is not None else 0,
+        timeout=1500,
+        send_timeout=1000,
     )
     buffer = ct.create_string_buffer(256 * 1024)
     result = XMLOutput(ct.sizeof(XMLOutput), ct.addressof(buffer), len(buffer))
     if not sdk.NET_DVR_STDXMLConfig(session, ct.byref(request), ct.byref(result)):
+        if body is not None:
+            if sdk.NET_DVR_GetLastError() == 13:  # NET_DVR_OPERNOPERMIT
+                raise PermissionError("Camera configuration permission denied")
+            raise OSError("SDK light update failed")
         return b""
     return buffer.raw[: result.written].rstrip(b"\0")
 

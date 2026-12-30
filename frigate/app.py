@@ -336,6 +336,7 @@ class FrigateApp:
             self.ptz_metrics,
             comms,
         )
+        self.dispatcher.lights.start()
 
     def init_profile_manager(self) -> None:
         self.profile_manager = ProfileManager(
@@ -669,6 +670,12 @@ class FrigateApp:
             self.audio_process.join()
 
         if getattr(self, "dispatcher", None) and self.onvif_controller:
+            try:
+                asyncio.run_coroutine_threadsafe(
+                    self.dispatcher.lights.close(), self.onvif_controller.loop
+                ).result(timeout=5)
+            except TimeoutError:
+                logger.warning("Light controller shutdown timed out")
             for control in self.dispatcher.native_ptz.values():
                 if control.current:
                     try:

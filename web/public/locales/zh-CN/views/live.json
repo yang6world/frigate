@@ -4,6 +4,18 @@
   },
   "documentTitle.withCamera": "{{camera}} - 实时监控 - Frigate",
   "lowBandwidthMode": "低带宽模式",
+  "light": {
+    "title": "补光灯",
+    "infrared": "红外",
+    "white": "白光",
+    "smart": "智能",
+    "off": "关闭",
+    "auto": "自动夜视",
+    "unknown": "未知",
+    "permission": "补光灯切换失败。摄像机账号缺少远程参数配置权限。",
+    "timeout": "补光灯切换超时，请检查摄像机连接。",
+    "failed": "未能确认补光灯模式，请检查摄像机连接或稍后重试。"
+  },
   "twoWayTalk": {
     "enable": "开启实时对话",
     "sdkError": "HCNetSDK 对讲连接失败，请检查麦克风权限和设备状态。",

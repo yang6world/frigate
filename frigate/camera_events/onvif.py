@@ -209,6 +209,8 @@ def element(parent, namespace, name, value=None):
 
 
 class PullPoint:
+    actions = ACTIONS
+
     def __init__(self, settings, session):
         self.settings = settings
         self.session = session
@@ -238,7 +240,7 @@ class PullPoint:
         return resolved
 
     async def call(self, url, operation, **args):
-        namespace, action = ACTIONS[operation]
+        namespace, action = self.actions[operation]
         envelope = ET.Element(f"{{{SOAP}}}Envelope")
         header = element(envelope, SOAP, "Header")
         element(header, ADDR, "Action", action)
@@ -294,7 +296,7 @@ class PullPoint:
                 raise ValueError("ONVIF SOAP fault")
             return root
 
-    async def service(self):
+    async def sync_time(self):
         # Sign WS-Security messages using device time without changing either clock.
         try:
             reply = await asyncio.wait_for(
@@ -315,6 +317,9 @@ class PullPoint:
                 self.offset = stamp - datetime.now(UTC)
         except (ValueError, OSError, aiohttp.ClientError, OverflowError):
             pass
+
+    async def service(self):
+        await self.sync_time()
         root = await self.call(
             self.base.with_path("/onvif/device_service"),
             "GetCapabilities",

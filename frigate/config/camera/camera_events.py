@@ -215,7 +215,17 @@ class CameraEventsConfig(FrigateBaseModel):
 
     @property
     def sdk_enabled(self) -> bool:
-        return self.source == "hcnetsdk" and (self.receives or self.ptz or self.talk)
+        return self.source == "hcnetsdk" and (
+            self.receives or self.ptz or self.talk or self.light_configured
+        )
+
+    @property
+    def light_configured(self) -> bool:
+        if self.source == "yi_mqtt":
+            return bool(self.topic_prefix)
+        return self.source in ("hikvision", "hcnetsdk", "onvif") and bool(
+            self.host and self.user and self.password
+        )
 
     @property
     def labels(self) -> list[str]:
@@ -246,7 +256,7 @@ class CameraEventsConfig(FrigateBaseModel):
             and not self.autotracking.return_preset
         ):
             raise ValueError("PTZ calibration needs a return preset")
-        if not self.receives and not self.sdk_enabled and not self.ptz:
+        if not (self.receives or self.sdk_enabled or self.ptz or self.light_configured):
             return self
         if self.receives and self.source == "frigate":
             raise ValueError("Select a camera event provider")
@@ -314,7 +324,9 @@ def validate_broker(config: "FrigateConfig") -> None:
     prefixes = set()
     for camera in config.cameras.values():
         settings = camera.camera_events
-        if not settings.receives or settings.source != "yi_mqtt":
+        if settings.source != "yi_mqtt" or not (
+            settings.receives or settings.light_configured
+        ):
             continue
         if not config.mqtt.enabled:
             raise ValueError("Yi camera events require MQTT to be enabled")

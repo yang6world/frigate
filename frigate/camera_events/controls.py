@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from frigate.ptz.hikvision import DIRECTIONS, READS, rectangle, zoom_target
 
 from .debug import Diagnostics
+from .light import LIGHT_ACTIONS
 
 if TYPE_CHECKING:
     from frigate.config import CameraConfig
@@ -92,6 +93,7 @@ class Controls:
     async def request(self, action):
         if (
             action not in READS
+            and action not in LIGHT_ACTIONS
             and not zoom_target(action)
             and not (
                 action.startswith("preset_")
@@ -112,7 +114,9 @@ class Controls:
                 return None
             self.requests[token] = pending
         try:
-            return await asyncio.wait_for(asyncio.wrap_future(pending), 3)
+            return await asyncio.wait_for(
+                asyncio.wrap_future(pending), 9 if action in LIGHT_ACTIONS else 3
+            )
         except TimeoutError:
             return None
         finally:

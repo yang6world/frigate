@@ -17,12 +17,10 @@ export function CameraEventFields(props: ObjectFieldTemplateProps) {
     visible.add("hybrid");
     if (hybrid === "precision") visible.add("inference_interval");
   }
+  if (source === "yi_mqtt") visible.add("topic_prefix");
   if (receiving) {
     visible.add("timeout");
-    if (source === "yi_mqtt") {
-      visible.add("topic_prefix");
-      visible.add("max_on_seconds");
-    }
+    if (source === "yi_mqtt") visible.add("max_on_seconds");
     if (source === "onvif") visible.add("onvif_source");
     if (source !== "frigate") visible.add("bindings");
   }
@@ -40,7 +38,7 @@ export function CameraEventFields(props: ObjectFieldTemplateProps) {
   }
   if ((ptz && mode === "model") || props.formData?.autotracking?.enabled)
     visible.add("autotracking");
-  if (supportsPtz && (ptz || (sdk && talk) || receiving)) {
+  if (supportsPtz) {
     ["host", "port", "password"].forEach((key) => visible.add(key));
     if (!sdk || !local) visible.add("user");
     if (source === "hikvision" || source === "onvif") visible.add("https");

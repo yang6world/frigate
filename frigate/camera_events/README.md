@@ -81,6 +81,30 @@ camera_events:
   needed by Frigate's tracker.
   Enabling calibration will physically move the camera on startup.
 
+## Supplement light
+
+Admin users can change the supplement light from the live camera toolbar.
+Configure a provider and its credentials or Yi topic prefix under
+`camera_events`. Discovery also runs in model mode without PTZ. A camera
+using only the original ONVIF connection can advertise an IR lamp too.
+
+- ISAPI and HCNetSDK use the selected input's `supplementLight` capabilities.
+  Modes are `infrared`, `white`, `smart` and `off` when advertised. The login
+  must have remote parameter configuration permission to change the mode.
+- ONVIF exposes explicit `tt:IRLamp|On` and `tt:IRLamp|Off` auxiliary commands.
+  The current mode remains unknown without feedback. IR-cut filter settings
+  control a different function.
+- Yi MQTT requires protocol 1 and the `ir` control. Only `infrared` and `off`
+  are selectable. The camera reports night vision settings, which may not
+  reflect the physical lamp. An existing AUTO setting remains untouched.
+
+The Home Assistant integration creates a select entity on each supported
+camera. Publish one advertised mode to `<prefix>/<camera>/light/set`
+without retention. The retained JSON topic `<prefix>/<camera>/light/state`
+contains `options`, `mode`, `available`, `pending`, `failed` and `error`. State
+changes use device feedback. The web role check applies to WebSocket
+commands. Restrict MQTT command access with broker permissions.
+
 ## Discover and map events
 
 1. Choose **Camera** or **Hybrid** and enter the provider connection settings.

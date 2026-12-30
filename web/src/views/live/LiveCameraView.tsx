@@ -10,6 +10,7 @@ import {
   useSnapshotsState,
 } from "@/api/ws";
 import CameraFeatureToggle from "@/components/dynamic/CameraFeatureToggle";
+import CameraLight from "@/components/dynamic/CameraLight";
 import FilterSwitch from "@/components/filter/FilterSwitch";
 import LivePlayer from "@/components/player/LivePlayer";
 import { Button } from "@/components/ui/button";
@@ -678,6 +679,11 @@ export default function LiveCameraView({
                 disabled={!cameraEnabled || debug}
               />
             )}
+            <CameraLight
+              camera={camera.name}
+              disabled={!cameraEnabled || debug}
+              fullscreen={fullscreen}
+            />
             <FrigateCameraFeatures
               camera={camera}
               recordingEnabled={camera.record.enabled_in_config}

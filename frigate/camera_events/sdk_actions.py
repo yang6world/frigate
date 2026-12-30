@@ -6,6 +6,7 @@ import ctypes as ct
 import os
 from collections.abc import Callable
 
+from frigate.camera_events.light import LIGHT_ACTIONS, sdk_light
 from frigate.ptz.hikvision import DIRECTIONS, READS
 from frigate.ptz.sdk import position, read_ptz
 
@@ -68,7 +69,13 @@ class Actions:
 
     def respond(self, token, action):
         try:
-            if action in READS:
+            if action in LIGHT_ACTIONS:
+                # Never hold up the motor stop timer or an active talk session.
+                if self.direction is not None or self.voice is not None:
+                    result = None
+                else:
+                    result = sdk_light(self.sdk, self.session, self.channel, action)
+            elif action in READS:
                 # Never block the motor watchdog on a slow SDK query.
                 if self.direction is not None:
                     self.notify(
@@ -81,6 +88,8 @@ class Actions:
                 result = self.direction is None and bool(
                     position(self.sdk, self.session, self.channel, action)
                 )
+        except PermissionError:
+            result = {"error": "permission"} if action in LIGHT_ACTIONS else None
         except (ValueError, AttributeError, OSError):
             result = None
         self.notify("ptz_reply", token, result)

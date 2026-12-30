@@ -203,6 +203,8 @@ class MqttClient(Communicator):
     def on_mqtt_command(
         self, client: mqtt.Client, userdata: Any, message: mqtt.MQTTMessage
     ) -> None:
+        if message.topic.endswith("/light/set") and message.retain:
+            return
         self._dispatcher(
             message.topic.replace(f"{self.mqtt_config.topic_prefix}/", "", 1),
             message.payload.decode(),
@@ -240,6 +242,10 @@ class MqttClient(Communicator):
         client.subscribe(f"{self.mqtt_config.topic_prefix}/#", qos=self.config.mqtt.qos)
         self._set_initial_topics()
         self.camera_inputs.connect(client)
+        if lights := self.camera_inputs.lights:
+            lights.replay()
+            for name in self.config.cameras.keys() - lights.lamps.keys():
+                self.publish(f"{name}/light/state", "", retain=True)
 
     def _on_disconnect(
         self,
@@ -271,6 +277,7 @@ class MqttClient(Communicator):
 
         # register callbacks
         callback_types = [
+            "light",
             "enabled",
             "recordings",
             "snapshots",

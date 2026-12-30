@@ -10,6 +10,7 @@ from typing import Any, cast
 from frigate.camera import PTZMetrics
 from frigate.camera.activity_manager import AudioActivityManager, CameraActivityManager
 from frigate.camera_events.controls import Controls
+from frigate.camera_events.lighting import CameraLights
 from frigate.comms.base_communicator import Communicator
 from frigate.comms.runtime_state import RuntimeStatePersistence
 from frigate.comms.webpush import WebPushClient
@@ -109,7 +110,12 @@ class Dispatcher:
         }
         self.native_ptz = native_controllers(config, self.sdk_controls)
         self.native_tracking = None
+        self.lights = CameraLights(self)
+        self._camera_settings_handlers["light"] = self.lights.command
         for comm in self.comms:
+            if hasattr(comm, "camera_inputs"):
+                self.lights.mqtt = comm
+                comm.camera_inputs.lights = self.lights
             if hasattr(comm, "sdk_controls"):
                 comm.sdk_controls = self.sdk_controls
             comm.subscribe(self._receive)
@@ -280,6 +286,8 @@ class Dispatcher:
             self.publish("birdseye_layout", json.dumps(self.birdseye_layout.copy()))
 
         def handle_on_connect() -> None:
+            if hasattr(self, "lights"):
+                self.lights.replay()
             camera_status = {
                 camera: status
                 for camera, status in self.camera_activity.last_camera_activity.copy().items()
@@ -630,6 +638,8 @@ class Dispatcher:
         )
         self._runtime_state.set(camera_name, "enabled", camera_settings.enabled)
         self.publish(f"{camera_name}/enabled/state", payload, retain=True)
+        if hasattr(self, "lights") and camera_name in self.lights.lamps:
+            self.lights.schedule(self.lights.publish, camera_name)
 
     def _on_motion_command(self, camera_name: str, payload: str) -> None:
         """Callback for motion topic."""

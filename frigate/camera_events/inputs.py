@@ -14,8 +14,11 @@ from . import isapi, onvif, sdk_manager
 from .controls import Controls
 from .debug import Diagnostics
 from .discovery import Catalog, keys
+from .lighting import YI_TOPICS
 from .metadata import Box
 from .yi_mqtt import TOPICS, YiState
+
+BROKER_TOPICS = set(TOPICS).union(YI_TOPICS)
 
 if TYPE_CHECKING:
     from paho.mqtt.client import Client, MQTTMessage
@@ -52,9 +55,13 @@ class BrokerInputs:
             camera.camera_events.topic_prefix: name
             for name, camera in config.cameras.items()
             if camera.enabled_in_config
-            and camera.camera_events.receives
             and camera.camera_events.source == "yi_mqtt"
+            and (camera.camera_events.receives or camera.camera_events.light_configured)
         }
+        self.alarm_routes = {
+            n for n in self.routes.values() if config.cameras[n].camera_events.receives
+        }
+        self.lights = None
         self.catalog = Catalog()
         self.debug = Diagnostics()
         self.states: dict[str, YiState] = {}
@@ -67,7 +74,12 @@ class BrokerInputs:
         for prefix, name in self.routes.items():
             self.debug.connection(name, "connecting")
             self.states[name] = YiState()
-            topics = [(f"{prefix}/{suffix}", 1) for suffix in TOPICS]
+            suffixes = set(TOPICS) if name in self.alarm_routes else set()
+            if self.lights:
+                suffixes.update(YI_TOPICS)
+            topics = [(f"{prefix}/{suffix}", 1) for suffix in sorted(suffixes)]
+            if not topics:
+                continue
             for topic, _ in topics:
                 client.message_callback_add(topic, self._receive)
             client.subscribe(topics)
@@ -76,16 +88,27 @@ class BrokerInputs:
         """Invalidate snapshots while allowing a short reconnect grace period."""
         for camera in self.states:
             self.debug.connection(camera, "offline")
-            self.reports.put(Report(camera, "yi", "motion", None))
+            if self.lights:
+                self.lights.schedule(
+                    self.lights.yi_update, camera, "availability", b"offline"
+                )
+            if camera in self.alarm_routes:
+                self.reports.put(Report(camera, "yi", "motion", None))
         self.states.clear()
 
     def _receive(
         self, client: "Client", userdata: object, message: "MQTTMessage"
     ) -> None:
-        for suffix in TOPICS:
+        for suffix in BROKER_TOPICS:
             if message.topic.endswith("/" + suffix):
                 camera = self.routes.get(message.topic[: -len(suffix) - 1])
                 if camera is None or camera not in self.states:
+                    return
+                if self.lights and suffix in YI_TOPICS:
+                    self.lights.schedule(
+                        self.lights.yi_update, camera, suffix, message.payload
+                    )
+                if camera not in self.alarm_routes or suffix not in TOPICS:
                     return
                 self.debug.record(camera, suffix, message.payload)
                 state = self.states[camera]

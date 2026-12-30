@@ -109,7 +109,10 @@ class Isapi:
         ):
             if response.status == 401:
                 self.rejected = True
-            if response.status not in (200, 204):
+            # A 403 can mean either lowPrivilege or an unsupported operation.
+            if response.status not in (200, 204) and not (
+                method == "PUT" and response.status == 403
+            ):
                 return None
             body = bytearray()
             async for chunk in response.content.iter_chunked(16384):
@@ -118,7 +121,12 @@ class Isapi:
                     return None
             if method == "GET":
                 return bytes(body)
+            if not body:
+                return response.status != 403
+            status = parse_xml(bytes(body))
+            if status.findtext(".//{*}subStatusCode", "").strip() == "lowPrivilege":
+                raise PermissionError("Camera configuration permission denied")
             return (
-                not body
-                or parse_xml(bytes(body)).findtext(".//{*}statusCode", "1") == "1"
+                response.status != 403
+                and status.findtext(".//{*}statusCode", "1") == "1"
             )

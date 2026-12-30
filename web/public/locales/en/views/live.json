@@ -4,6 +4,18 @@
     "withCamera": "{{camera}} - Live - Frigate"
   },
   "lowBandwidthMode": "Low-bandwidth Mode",
+  "light": {
+    "title": "Supplement light",
+    "infrared": "Infrared",
+    "white": "White light",
+    "smart": "Smart",
+    "off": "Off",
+    "auto": "Automatic night vision",
+    "unknown": "Unknown",
+    "permission": "Could not change the light mode. The camera account lacks remote configuration permission.",
+    "timeout": "Light change timed out. Check the camera connection.",
+    "failed": "Could not confirm the light mode. Check the camera connection or try again later."
+  },
   "twoWayTalk": {
     "enable": "Enable Two Way Talk",
     "sdkError": "Unable to start HCNetSDK talk. Check microphone access and camera availability.",
