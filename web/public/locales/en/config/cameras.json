@@ -769,7 +769,7 @@
     },
     "autotracking": {
       "label": "Autotracking",
-      "description": "Requires model mode. Hikvision needs 3D positioning, motion status and tracking zoom disabled.",
+      "description": "Requires model mode, 3D positioning and motion feedback. Tracking zoom also requires an absolute lens range and position feedback.",
       "enabled": {
         "label": "Enable Autotracking",
         "description": "Follow selected objects with PTZ."

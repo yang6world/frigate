@@ -47,14 +47,12 @@ def _settings(controls: Controls) -> dict:
     }
 
 
-async def _run_worker(
-    controls: dict[str, Controls], report: AlarmHandler, directory: Path
-) -> bool:
-    """Run one generation. Remove rejected logins from future restarts."""
-    process = await asyncio.create_subprocess_exec(
+async def start_worker(directory: Path, *args: str):
+    return await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
         "frigate.camera_events.sdk_worker",
+        *args,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
@@ -63,6 +61,13 @@ async def _run_worker(
             "LD_LIBRARY_PATH": f"{directory}:{directory}/HCNetSDKCom",
         },
     )
+
+
+async def _run_worker(
+    controls: dict[str, Controls], report: AlarmHandler, directory: Path
+) -> bool:
+    """Run one generation. Remove rejected logins from future restarts."""
+    process = await start_worker(directory)
     assert process.stdin and process.stdout
     try:
         config = {name: _settings(control) for name, control in controls.items()}

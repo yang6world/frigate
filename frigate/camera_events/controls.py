@@ -8,7 +8,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any
 
-from frigate.ptz.hikvision import DIRECTIONS, rectangle
+from frigate.ptz.hikvision import DIRECTIONS, READS, rectangle, zoom_target
 
 from .debug import Diagnostics
 
@@ -90,13 +90,17 @@ class Controls:
                 request.set_result(result)
 
     async def request(self, action):
-        if action not in ("status", "presets", "capabilities") and not (
-            action.startswith("preset_")
-            and action[7:].isascii()
-            and action[7:].isdigit()
-            or action.isascii()
-            and not any(c.isspace() for c in action)
-            and rectangle(action)
+        if (
+            action not in READS
+            and not zoom_target(action)
+            and not (
+                action.startswith("preset_")
+                and action[7:].isascii()
+                and action[7:].isdigit()
+                or action.isascii()
+                and not any(c.isspace() for c in action)
+                and rectangle(action)
+            )
         ):
             return None
         token = next(self.sequence)

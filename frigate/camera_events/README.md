@@ -61,13 +61,24 @@ camera_events:
   Supported controls depend on camera capabilities. Use `ptz_zoom` or
   `ptz_focus` to expose missing lens controls on known compatible cameras.
   Continuous native commands have a two-second stop timer.
+  A missing or disabled PTZ channel hides its controls. If the device cannot
+  report its capabilities, enabling PTZ keeps the manual direction controls.
+- In the add-camera wizard, choose ISAPI or HCNetSDK and the video input
+  channel to query streams and PTZ support. For EZVIZ local login, enter
+  the verification code as the password. Test the RTSP candidates before
+  saving. Probing a new SDK device uses a temporary isolated login without
+  arming or moving it. Configure runtime controls under `camera_events` as
+  shown above. Native devices use channel numbers instead of ONVIF profiles.
 - For native autotracking, set model mode, enable detection, configure a
   real zone, select an existing return preset or use an empty string to
   skip returning. Only enable tracking on a camera with 3D positioning and
   motion feedback. Position-only feedback requires valid changing pan/tilt
-  measurements. Missing feedback disables tracking. Tracking uses pan and
-  tilt only. Leave automatic zoom disabled. Camera and hybrid alarms do
-  not supply the continuous tracked objects needed by Frigate's tracker.
+  measurements. Missing feedback disables tracking. Leave `zooming: disabled`
+  for pan and tilt only. Both `absolute` and `relative` require an absolute
+  lens range and measured zoom position. Relative zoom uses the 3D selection
+  rectangle. Continuous zoom speed limits cannot establish a lens range.
+  Camera and hybrid alarms do not supply the continuous tracked objects
+  needed by Frigate's tracker.
   Enabling calibration will physically move the camera on startup.
 
 ## Discover and map events

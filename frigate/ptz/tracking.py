@@ -63,9 +63,17 @@ class TrackingControl:
 
     async def moving(self, name):
         session = self.cams[name]
-        status = await self.native[name].request("status")
+        lens = session.get("lens")
+        status = await self.native[name].request("zoom_status" if lens else "status")
         if session is not self.cams[name]:
             return None
+        if lens:
+            if not isinstance(status, list) or len(status) != 3:
+                return None
+            low, high = lens
+            if not low <= status[2] <= high:
+                return None
+            self.metrics[name].zoom_level.value = (status[2] - low) / (high - low)
         if not isinstance(status, list):
             return status
         previous = self.positions.get(name)
@@ -105,6 +113,29 @@ class TrackingControl:
                 "Native tracking needs 3D positioning and motion feedback for %s", name
             )
             return False
+        mode = control.settings.autotracking.zooming
+        if mode != "disabled":
+            lens = await control.request("zoom_range")
+            if (
+                not {"zoom", "zoom-a"}.intersection(info["features"])
+                or (mode == "relative" and "zoom-r" not in info["features"])
+                or not lens
+            ):
+                logger.warning("No verified native %s zoom range for %s", mode, name)
+                return False
+            info = dict(
+                info, lens=lens, absolute_zoom_range={"XRange": {"Min": 0, "Max": 1}}
+            )
+            self.cams[name].update(info)
+            if await self.moving(name) is None:
+                logger.warning("No native zoom feedback for %s", name)
+                return False
+            # Frigate computes the absolute step from these limits before
+            # calibration. Saved movement weights can override them at setup.
+            self.metrics[name].min_zoom.value = 0
+            self.metrics[name].max_zoom.value = 1
+            # Seed the first comparison before calibration or a tracking move.
+            self.stable[name] = 1
         self.cams[name].update(info, init=True)
         return True
 
@@ -182,7 +213,16 @@ class TrackingControl:
         if state is True:
             await self.get_camera_status(name)
             return
-        moved = state is not None and await control.command(command)
+        absolute = command.startswith("absolute_")
+        if (
+            absolute
+            and state is not None
+            and self.positions[name][2] == int(command[9:])
+        ):
+            return
+        moved = state is not None and await control.command(
+            command, tracking_zoom=absolute
+        )
         if session is not self.cams[name]:
             return
         if not moved:
@@ -201,7 +241,9 @@ class TrackingControl:
     async def _move_relative(self, name, pan, tilt, zoom, speed):
         if name not in self.native:
             return await self.original._move_relative(name, pan, tilt, zoom, speed)
-        if pan or tilt:
+        if zoom and self.cams[name].get("lens"):
+            await self.move(name, f"move_relative_{pan}_{tilt}_{zoom}")
+        elif pan or tilt:
             await self.move(name, f"move_relative_{pan}_{tilt}")
 
     async def _move_to_preset(self, name, preset):
@@ -213,3 +255,6 @@ class TrackingControl:
     async def _zoom_absolute(self, name, zoom, speed):
         if name not in self.native:
             return await self.original._zoom_absolute(name, zoom, speed)
+        if (lens := self.cams[name].get("lens")) and 0 <= zoom <= 1:
+            low, high = lens
+            await self.move(name, f"absolute_{round(low + zoom * (high - low))}")

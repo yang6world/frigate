@@ -41,12 +41,15 @@ class NativePTZ:
         async with self.discovery:
             route = self.sdk.route if self.sdk else None
             if self.expires <= time.monotonic() or self.route != route:
-                features = set(await self.request("capabilities") or ["pt"])
-                if self.settings.ptz_zoom:
+                reported = await self.request("capabilities")
+                features = {"pt"} if reported is None else set(reported)
+                if self.settings.ptz_zoom and reported != []:
                     features.add("zoom")
-                if self.settings.ptz_focus:
+                if self.settings.ptz_focus and reported != []:
                     features.add("focus")
-                self.names = await self.request("presets") or {}
+                self.names = (
+                    (await self.request("presets") or {}) if reported != [] else {}
+                )
                 self.features = sorted(features)
                 self.route = route
                 self.expires = time.monotonic() + 30
@@ -79,18 +82,24 @@ class NativePTZ:
             delay, lambda: asyncio.create_task(self.command("stop"))
         )
 
-    async def command(self, command):
+    async def command(self, command, *, tracking_zoom=False):
         self.sequence += 1
         seq = self.sequence
         if command != "stop":
             if not self.camera.enabled:
                 return False
-            if (
-                command.startswith(("preset_", "move_relative_", "zoom_", "focus_"))
-                and self.expires <= time.monotonic()
+            if self.expires <= time.monotonic() or (
+                self.sdk and self.route != self.sdk.route
             ):
                 await self.info()
-            command = validate(command, self.features, self.names)
+            if tracking_zoom:
+                if "pt-r-fov" not in self.features or not {
+                    "zoom",
+                    "zoom-a",
+                }.intersection(self.features):
+                    return False
+            else:
+                command = validate(command, self.features, self.names)
             if not command or seq != self.sequence:
                 return False
         async with self.lock:

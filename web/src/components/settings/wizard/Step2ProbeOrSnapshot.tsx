@@ -184,23 +184,55 @@ export default function Step2ProbeOrSnapshot({
     setProbeResult(null);
 
     try {
-      const response = await axios.get("/onvif/probe", {
-        params: {
-          host: wizardData.host,
-          port: wizardData.onvifPort ?? 80,
-          username: wizardData.username || "",
-          password: wizardData.password || "",
-          test: false,
-          auth_type: wizardData.useDigestAuth ? "digest" : "basic",
-        },
-        timeout: 30000,
-      });
+      const native =
+        wizardData.probeProtocol && wizardData.probeProtocol !== "onvif";
+      const response = native
+        ? await axios.post(
+            "/ptz/probe",
+            {
+              provider: wizardData.probeProtocol,
+              host: wizardData.host,
+              port: wizardData.onvifPort,
+              channel: wizardData.probeChannel,
+              user: wizardData.username || "admin",
+              password: wizardData.password || "",
+              sdk_local:
+                wizardData.probeProtocol === "hcnetsdk" && wizardData.sdkLocal,
+              https:
+                wizardData.probeProtocol === "isapi" && wizardData.probeHttps,
+            },
+            { timeout: 30000 },
+          )
+        : await axios.get("/onvif/probe", {
+            params: {
+              host: wizardData.host,
+              port: wizardData.onvifPort ?? 80,
+              username: wizardData.username || "",
+              password: wizardData.password || "",
+              test: false,
+              auth_type: wizardData.useDigestAuth ? "digest" : "basic",
+            },
+            timeout: 30000,
+          });
 
       if (response.data && response.data.success) {
+        if (native) {
+          const user = encodeURIComponent(wizardData.username || "admin");
+          const password = encodeURIComponent(wizardData.password || "");
+          response.data.rtsp_candidates = (
+            response.data.stream_paths || []
+          ).map((path: string) => ({
+            source: "channel",
+            uri: `rtsp://${user}:${password}@${wizardData.host}:554${path}`,
+          }));
+        }
         setProbeResult(response.data);
         // Extract candidate URLs and pass to wizardData
         const candidateUris = (response.data.rtsp_candidates || [])
-          .filter((c: { source: string }) => c.source === "GetStreamUri")
+          .filter(
+            (c: { source: string }) =>
+              c.source === "GetStreamUri" || c.source === "channel",
+          )
           .map((c: { uri: string }) => c.uri);
 
         const update: Partial<WizardFormData> = {
@@ -228,18 +260,21 @@ export default function Step2ProbeOrSnapshot({
 
         onUpdate(update);
       } else {
-        setProbeError(response.data?.message || "Probe failed");
+        setProbeError(
+          response.data?.message || t("cameraWizard.step2.probeError"),
+        );
       }
     } catch (error) {
       const axiosError = error as {
         response?: { data?: { message?: string; detail?: string } };
         message?: string;
       };
+      const detail = axiosError.response?.data?.detail;
       const errorMessage =
         axiosError.response?.data?.message ||
-        axiosError.response?.data?.detail ||
+        (typeof detail === "string" && detail) ||
         axiosError.message ||
-        "Failed to probe camera";
+        t("cameraWizard.step2.probeError");
       setProbeError(errorMessage);
       toast.error(t("cameraWizard.step2.probeFailed", { error: errorMessage }));
     } finally {
@@ -249,7 +284,7 @@ export default function Step2ProbeOrSnapshot({
 
   const testAllSelectedCandidates = useCallback(async () => {
     const uris = (probeResult?.rtsp_candidates || [])
-      .filter((c) => c.source === "GetStreamUri")
+      .filter((c) => c.source === "GetStreamUri" || c.source === "channel")
       .map((c) => c.uri);
 
     if (!uris || uris.length === 0) {
@@ -487,7 +522,7 @@ export default function Step2ProbeOrSnapshot({
             }
             candidateCount={
               (probeResult?.rtsp_candidates || []).filter(
-                (c) => c.source === "GetStreamUri",
+                (c) => c.source === "GetStreamUri" || c.source === "channel",
               ).length
             }
           />
@@ -555,7 +590,7 @@ export default function Step2ProbeOrSnapshot({
             }
             candidateCount={
               (probeResult?.rtsp_candidates || []).filter(
-                (c) => c.source === "GetStreamUri",
+                (c) => c.source === "GetStreamUri" || c.source === "channel",
               ).length
             }
             manualTestSuccess={!!testResult?.success}

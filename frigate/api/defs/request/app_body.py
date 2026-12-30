@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -38,6 +38,17 @@ class AppPostLoginBody(BaseModel):
 
 class AppPutRoleBody(BaseModel):
     role: str
+
+
+class NativeProbeBody(BaseModel):
+    provider: Literal["isapi", "hcnetsdk"]
+    host: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9.-]+$")
+    port: int = Field(ge=1, le=65535)
+    user: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=256, repr=False)
+    channel: int = Field(default=1, ge=1, le=65535)
+    sdk_local: bool = False
+    https: bool = False
 
 
 class CameraSetBody(BaseModel):

@@ -113,6 +113,10 @@ export type WizardFormData = {
   customUrl?: string;
   streams?: StreamConfig[];
   probeMode?: boolean; // true for probe, false for manual
+  probeProtocol?: "onvif" | "isapi" | "hcnetsdk";
+  probeChannel?: number;
+  sdkLocal?: boolean;
+  probeHttps?: boolean;
   onvifPort?: number;
   useDigestAuth?: boolean;
   probeResult?: OnvifProbeResponse;
@@ -185,7 +189,7 @@ export type ConfigSetBody = {
 };
 
 export type OnvifRtspCandidate = {
-  source: "GetStreamUri" | "pattern";
+  source: "GetStreamUri" | "channel" | "pattern";
   profile_token?: string;
   uri: string;
 };
@@ -198,7 +202,8 @@ export type OnvifProbeResponse = {
   model?: string;
   firmware_version?: string;
   profiles_count?: number;
-  ptz_supported?: boolean;
+  ptz_supported?: boolean | null;
+  stream_paths?: string[];
   presets_count?: number;
   autotrack_supported?: boolean;
   move_status_supported?: boolean;

@@ -6,8 +6,8 @@ import ctypes as ct
 import os
 from collections.abc import Callable
 
-from frigate.ptz.hikvision import DIRECTIONS, parse_reply
-from frigate.ptz.sdk import position, query
+from frigate.ptz.hikvision import DIRECTIONS, READS
+from frigate.ptz.sdk import position, read_ptz
 
 from .hcnetsdk import SDKError
 
@@ -68,16 +68,14 @@ class Actions:
 
     def respond(self, token, action):
         try:
-            if action in ("capabilities", "presets", "status"):
+            if action in READS:
                 # Never block the motor watchdog on a slow SDK query.
                 if self.direction is not None:
                     self.notify(
                         "ptz_reply", token, True if action == "status" else None
                     )
                     return
-                result = parse_reply(
-                    action, query(self.sdk, self.session, self.channel, action)
-                )
+                result = read_ptz(self.sdk, self.session, self.channel, action)
             else:
                 self.move("stop")
                 result = self.direction is None and bool(

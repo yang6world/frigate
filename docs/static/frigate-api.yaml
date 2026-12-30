@@ -571,6 +571,37 @@ paths:
       security:
         - frigateAdminAuth: []
       x-required-role: admin
+  /ptz/probe:
+    post:
+      tags:
+        - Camera
+      summary: Native Ptz Probe
+      description: |-
+        **Access:** Admin role required.
+
+        Read native device and stream capabilities without arming or moving.
+      operationId: native_ptz_probe_ptz_probe_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NativeProbeBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
   /onvif/probe:
     get:
       tags:
@@ -623,6 +654,99 @@ paths:
             type: string
             default: basic
             title: Auth Type
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /cameras/events/settings:
+    get:
+      tags:
+        - Camera
+      summary: Read saved camera event settings and provider readiness
+      operationId: saved_camera_events_cameras_events_settings_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+      description: '**Access:** Admin role required.'
+  /cameras/{camera_name}/events/debug/{action}:
+    post:
+      tags:
+        - Camera
+      summary: Inspect recent camera notifications
+      description: |-
+        **Access:** Admin role required.
+
+        Manage a bounded diagnostic session for the running provider.
+      operationId: 
+        camera_event_debug_cameras__camera_name__events_debug__action__post
+      parameters:
+        - name: camera_name
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera Name
+        - name: action
+          in: path
+          required: true
+          schema:
+            enum:
+              - read
+              - start
+              - stop
+              - clear
+            type: string
+            title: Action
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+        - frigateAdminAuth: []
+      x-required-role: admin
+  /cameras/{camera_name}/events/capabilities:
+    post:
+      tags:
+        - Camera
+      summary: Read camera event capabilities
+      description: |-
+        **Access:** Admin role required.
+
+        Return declared and observed events for the active provider.
+      operationId: 
+        camera_event_capabilities_cameras__camera_name__events_capabilities_post
+      parameters:
+        - name: camera_name
+          in: path
+          required: true
+          schema:
+            type: string
+            title: Camera Name
       responses:
         '200':
           description: Successful Response
@@ -8659,6 +8783,57 @@ components:
         - status
       title: MotionSearchStatusResponse
       description: Response containing job status and results.
+    NativeProbeBody:
+      properties:
+        provider:
+          type: string
+          enum:
+            - isapi
+            - hcnetsdk
+          title: Provider
+        host:
+          type: string
+          maxLength: 128
+          minLength: 1
+          pattern: ^[a-zA-Z0-9.-]+$
+          title: Host
+        port:
+          type: integer
+          maximum: 65535.0
+          minimum: 1.0
+          title: Port
+        user:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: User
+        password:
+          type: string
+          maxLength: 256
+          minLength: 1
+          title: Password
+        channel:
+          type: integer
+          maximum: 65535.0
+          minimum: 1.0
+          title: Channel
+          default: 1
+        sdk_local:
+          type: boolean
+          title: Sdk Local
+          default: false
+        https:
+          type: boolean
+          title: Https
+          default: false
+      type: object
+      required:
+        - provider
+        - host
+        - port
+        - user
+        - password
+      title: NativeProbeBody
     PlaybackSourceEnum:
       type: string
       enum:

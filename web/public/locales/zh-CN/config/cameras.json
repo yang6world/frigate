@@ -54,7 +54,7 @@
         },
         "autotracking": {
             "label": "自动追踪",
-            "description": "仅支持模型模式。海康设备需支持 3D 定位和运动状态查询，并关闭追踪变焦。",
+            "description": "需要模型模式、3D 定位和运动反馈。追踪变焦还需要设备提供绝对变焦范围和实时倍率。",
             "enabled": {
                 "label": "开启自动追踪",
                 "description": "云台跟随选定目标。"

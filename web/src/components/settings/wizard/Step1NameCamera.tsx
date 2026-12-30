@@ -81,6 +81,10 @@ export default function Step1NameCamera({
       username: z.string().optional(),
       password: z.string().optional(),
       brandTemplate: z.enum(CAMERA_BRAND_VALUES).optional(),
+      probeProtocol: z.enum(["onvif", "isapi", "hcnetsdk"]),
+      probeChannel: z.coerce.number().int().min(1).max(65535),
+      sdkLocal: z.boolean(),
+      probeHttps: z.boolean(),
       onvifPort: z.coerce.number().int().min(1).max(65535).optional(),
       useDigestAuth: z.boolean().optional(),
       customUrl: z
@@ -120,12 +124,17 @@ export default function Step1NameCamera({
           ? (wizardData.brandTemplate as CameraBrand)
           : "dahua",
       customUrl: wizardData.customUrl || "",
+      probeProtocol: wizardData.probeProtocol ?? "onvif",
+      probeChannel: wizardData.probeChannel ?? 1,
+      sdkLocal: wizardData.sdkLocal ?? false,
+      probeHttps: wizardData.probeHttps ?? false,
       onvifPort: wizardData.onvifPort ?? 80,
       useDigestAuth: wizardData.useDigestAuth ?? false,
     },
     mode: "onChange",
   });
 
+  const protocol = form.watch("probeProtocol");
   const watchedBrand = form.watch("brandTemplate");
   const watchedHost = form.watch("host");
   const watchedCustomUrl = form.watch("customUrl");
@@ -309,11 +318,88 @@ export default function Step1NameCamera({
           {probeMode && (
             <FormField
               control={form.control}
+              name="probeProtocol"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t("cameraWizard.step1.protocol")}</FormLabel>
+                  <Select
+                    value={field.value}
+                    onValueChange={(value) => {
+                      field.onChange(value);
+                      form.setValue(
+                        "onvifPort",
+                        value === "hcnetsdk" ? 8000 : 80,
+                      );
+                      form.setValue("probeHttps", false);
+                      form.setValue("probeChannel", 1);
+                    }}
+                  >
+                    <FormControl>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="onvif">ONVIF</SelectItem>
+                      <SelectItem value="isapi">ISAPI</SelectItem>
+                      <SelectItem value="hcnetsdk">HCNetSDK</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </FormItem>
+              )}
+            />
+          )}
+          {probeMode && protocol !== "onvif" && (
+            <>
+              <FormField
+                control={form.control}
+                name="probeChannel"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t("cameraWizard.step1.channel")}</FormLabel>
+                    <FormControl>
+                      <Input type="number" min={1} {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                key={protocol}
+                control={form.control}
+                name={protocol === "isapi" ? "probeHttps" : "sdkLocal"}
+                render={({ field }) => (
+                  <FormItem className="flex items-center gap-2 space-y-0">
+                    <FormControl>
+                      <Checkbox
+                        checked={field.value}
+                        onCheckedChange={(value) => {
+                          field.onChange(value === true);
+                          if (protocol === "isapi")
+                            form.setValue("onvifPort", value ? 443 : 80);
+                        }}
+                      />
+                    </FormControl>
+                    <FormLabel>
+                      {protocol === "isapi"
+                        ? "HTTPS"
+                        : t("cameraWizard.step1.sdkLocal")}
+                    </FormLabel>
+                  </FormItem>
+                )}
+              />
+            </>
+          )}
+          {probeMode && (
+            <FormField
+              control={form.control}
               name="onvifPort"
               render={({ field, fieldState }) => (
                 <FormItem>
                   <FormLabel className="text-primary-variant">
-                    {t("cameraWizard.step1.onvifPort")}
+                    {protocol === "onvif"
+                      ? t("cameraWizard.step1.onvifPort")
+                      : t("cameraWizard.step1.port")}
                   </FormLabel>
                   <FormControl>
                     <Input
@@ -323,9 +409,11 @@ export default function Step1NameCamera({
                       placeholder="80"
                     />
                   </FormControl>
-                  <FormDescription>
-                    {t("cameraWizard.step1.onvifPortDescription")}
-                  </FormDescription>
+                  {protocol === "onvif" && (
+                    <FormDescription>
+                      {t("cameraWizard.step1.onvifPortDescription")}
+                    </FormDescription>
+                  )}
                   <FormMessage>
                     {fieldState.error ? fieldState.error.message : null}
                   </FormMessage>
@@ -334,7 +422,7 @@ export default function Step1NameCamera({
             />
           )}
 
-          {probeMode && (
+          {probeMode && protocol === "onvif" && (
             <FormField
               control={form.control}
               name="useDigestAuth"

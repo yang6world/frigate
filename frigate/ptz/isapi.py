@@ -5,7 +5,14 @@ from yarl import URL
 
 from frigate.camera_events.metadata import parse_xml
 
-from .hikvision import parse_reply, rectangle
+from .hikvision import (
+    READS,
+    capabilities,
+    parse_reply,
+    read_path,
+    rectangle,
+    zoom_target,
+)
 
 
 def xml(tag, fields):
@@ -53,21 +60,47 @@ class Isapi:
         self.rejected = False
 
     async def request(self, operation):
+        s = self.settings
+        if operation == "capabilities":
+            channel_list = await self.read("channels")
+            if capabilities(b"", channel_list, s.channel) == []:
+                return []
+            return capabilities(await self.read(operation), channel_list, s.channel)
+        if operation in READS:
+            body = await self.read(operation)
+            return parse_reply(operation, body) if body else None
+        if target := zoom_target(operation):
+            pose = await self.request("zoom_status")
+            if not pose:
+                return False
+            pan, tilt, _ = pose
+            path = f"/ISAPI/PTZCtrl/channels/{s.channel}/absolute"
+            data = xml(
+                "PTZData",
+                f"<AbsoluteHigh><elevation>{tilt}</elevation><azimuth>{pan}</azimuth>"
+                f"<absoluteZoom>{target}</absoluteZoom></AbsoluteHigh>",
+            )
+        else:
+            path, data = control(s.channel, operation, s.ptz_speed)
+        return await self._exchange("PUT", path, data)
+
+    async def read(self, operation):
+        return (
+            await self._exchange("GET", read_path(self.settings.channel, operation))
+            or b""
+        )
+
+    async def _exchange(self, method, path, data=None):
         if self.rejected:
             return None
         s = self.settings
-        read = operation in ("capabilities", "presets", "status")
-        if read:
-            path, data = f"/ISAPI/PTZCtrl/channels/{s.channel}/{operation}", None
-        else:
-            path, data = control(s.channel, operation, s.ptz_speed)
         auth = aiohttp.DigestAuthMiddleware(s.user, s.password)
         async with (
             aiohttp.ClientSession(
                 timeout=aiohttp.ClientTimeout(total=1.5), middlewares=(auth,)
             ) as client,
             client.request(
-                "GET" if read else "PUT",
+                method,
                 self.origin.with_path(path),
                 data=data,
                 headers={"Content-Type": "application/xml"},
@@ -83,8 +116,8 @@ class Isapi:
                 body.extend(chunk)
                 if len(body) > 262144:
                     return None
-            if read:
-                return parse_reply(operation, bytes(body))
+            if method == "GET":
+                return bytes(body)
             return (
                 not body
                 or parse_xml(bytes(body)).findtext(".//{*}statusCode", "1") == "1"

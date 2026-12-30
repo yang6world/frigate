@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, call, patch
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
+from frigate.api.defs.request.app_body import NativeProbeBody
 from frigate.camera import PTZMetrics
 from frigate.camera_events.controls import Controls
 from frigate.camera_events.sdk_actions import Actions
@@ -22,10 +23,13 @@ from frigate.ptz.hikvision import (
     presets,
     rectangle,
     validate,
+    zoom_range,
+    zoom_status,
 )
 from frigate.ptz.isapi import control
 from frigate.ptz.native import NativePTZ
-from frigate.ptz.sdk import XMLInput, XMLOutput, query
+from frigate.ptz.probe import probe, probe_sdk
+from frigate.ptz.sdk import XMLInput, XMLOutput, position, query, read_ptz
 from frigate.ptz.tracking import TrackingControl
 
 CAPS = b"<PTZChanelCap><ContinuousZoomSpace/><isSupportPosition3D>true</isSupportPosition3D><focus/></PTZChanelCap>"
@@ -58,8 +62,12 @@ class TestPTZ(unittest.IsolatedAsyncioTestCase):
                 source="hcnetsdk", host="cam", password="dummy"
             ).sdk_enabled
         )
-        with self.assertRaises(ValueError):
-            camera(autotracking={"enabled": True, "zooming": "absolute"})
+        self.assertEqual(
+            camera(
+                autotracking={"enabled": True, "zooming": "absolute"}
+            ).onvif.autotracking.zooming,
+            "absolute",
+        )
 
     def test_device_default_speed_is_sdk_only(self):
         self.assertEqual(camera("hcnetsdk", ptz_speed=0).camera_events.ptz_speed, 0)
@@ -119,6 +127,200 @@ class TestPTZ(unittest.IsolatedAsyncioTestCase):
             "<positionX>255</positionX>", control(1, "move_relative_1_0", 4)[1]
         )
 
+    def test_channel_declarations_override_generic_motor_ranges(self):
+        listing = b"""<PTZChannelList xmlns="urn:example"><PTZChannel>
+        <id>1</id><enabled>true</enabled><panSupport>true</panSupport>
+        <tiltSupport>true</tiltSupport><zoomSupport>false</zoomSupport>
+        </PTZChannel></PTZChannelList>"""
+        caps = CAPS.replace(b"true", b"false").replace(b"<focus/>", b"")
+        self.assertEqual(capabilities(caps, listing), ["pt"])
+        self.assertEqual(capabilities(caps, listing, 2), [])
+        self.assertEqual(capabilities(caps, b"<PTZChannelList/>"), [])
+        self.assertEqual(
+            capabilities(b"<Cap><isSupportPTZ>false</isSupportPTZ></Cap>"), []
+        )
+        self.assertEqual(capabilities(caps, listing.replace(b">1<", b"> 1 <")), ["pt"])
+        self.assertIsNone(capabilities(b"<Cap><zoomSupport>false</zoomSupport></Cap>"))
+        self.assertEqual(
+            capabilities(
+                b"<Cap><panSupport>false</panSupport><tiltSupport>false</tiltSupport></Cap>"
+            ),
+            [],
+        )
+        self.assertIsNone(capabilities(b"<ResponseStatus/>"))
+        self.assertIsNone(zoom_range(CAPS))
+        ranges = b"<PTZChanelCap><AbsoluteZoomPositionSpace><ZRange><Min>10</Min><Max>250</Max></ZRange></AbsoluteZoomPositionSpace></PTZChanelCap>"
+        self.assertIn("zoom-a", capabilities(ranges))
+        self.assertEqual(zoom_range(ranges), [10, 250])
+        self.assertEqual(
+            zoom_range(b'<Cap><absoluteZoom min="10" max="250"/></Cap>'), [10, 250]
+        )
+        self.assertIsNone(zoom_status(b"<PTZStatus><AbsoluteHigh/></PTZStatus>"))
+
+    async def test_unknown_ptz_is_distinct_from_absent(self):
+        for reported, allowed in ((None, True), ([], False)):
+            driver = NativePTZ(camera())
+            driver.request = AsyncMock(
+                side_effect={
+                    "capabilities": reported,
+                    "move_up": True,
+                    "stop": True,
+                }.get
+            )
+            self.assertEqual(await driver.command("move_up"), allowed)
+            self.assertEqual("pt" in (await driver.info())["features"], allowed)
+            self.assertTrue(await driver.command("stop"))
+            self.assertFalse(await driver.command("absolute_20"))
+
+    async def test_native_probe_reads_selected_channel_only(self):
+        calls = []
+
+        async def handler(req):
+            calls.append(req.method)
+            return web.Response(
+                body={
+                    "deviceInfo": b"<DeviceInfo><model>PTZ-1</model><serialNumber>secret</serialNumber></DeviceInfo>",
+                    "channels": b"<StreamingChannelList><StreamingChannel><id>101</id></StreamingChannel><StreamingChannel><id>301</id></StreamingChannel></StreamingChannelList>",
+                    "capabilities": CAPS,
+                    "presets": PRESETS,
+                    "status": b"<PTZStatus><MoveStatus>IDLE</MoveStatus></PTZStatus>",
+                }[req.path.split("/")[-1]]
+            )
+
+        app = web.Application()
+        app.router.add_route("*", "/{tail:.*}", handler)
+        async with TestServer(app) as server:
+            result = await probe(
+                NativeProbeBody(
+                    provider="isapi",
+                    host="127.0.0.1",
+                    port=server.port,
+                    channel=3,
+                    user="test",
+                    password="secret",
+                )
+            )
+        self.assertEqual(result["stream_paths"], ["/Streaming/Channels/301"])
+        self.assertTrue(result["autotrack_supported"])
+        self.assertEqual(result["presets_count"], 1)
+        self.assertEqual(result["model"], "PTZ-1")
+        self.assertNotIn("secret", str(result))
+        self.assertEqual(set(calls), {"GET"})
+
+    def test_sdk_local_unreported_capabilities_keep_rtsp_candidate(self):
+        sdk = Mock()
+        sdk.NET_DVR_STDXMLConfig.return_value = False
+        sdk.NET_DVR_GetSTDAbility.return_value = False
+        result = probe_sdk(sdk, 4, 1, True)
+        self.assertIsNone(result["ptz_supported"])
+        self.assertEqual(result["stream_paths"], ["/h264/ch1/main/av_stream"])
+        self.assertEqual(sdk.NET_DVR_GetSTDAbility.call_args.args[:2], (4, 3619))
+        sdk.NET_DVR_SetDVRConfig.assert_not_called()
+        sdk.NET_DVR_PTZControl_Other.assert_not_called()
+
+    async def test_probe_timeout_reaps_worker(self):
+        worker = NS(
+            returncode=None,
+            communicate=AsyncMock(side_effect=TimeoutError),
+            kill=Mock(),
+            wait=AsyncMock(),
+        )
+        body = NativeProbeBody(
+            provider="hcnetsdk",
+            host="127.0.0.1",
+            port=8000,
+            user="admin",
+            password="dummy",
+        )
+        with patch(
+            "frigate.camera_events.sdk_manager.start_worker", return_value=worker
+        ) as start:
+            self.assertFalse((await probe(body))["success"])
+            self.assertNotIn("dummy", str(start.call_args))
+        worker.kill.assert_called_once()
+        worker.wait.assert_awaited_once()
+
+    async def test_isapi_absolute_preserves_position(self):
+        sent = []
+
+        async def handler(req):
+            if req.method == "GET":
+                return web.Response(
+                    body=b"<PTZStatus><AbsoluteHigh><azimuth>55</azimuth><elevation>-20</elevation><absoluteZoom>15</absoluteZoom></AbsoluteHigh></PTZStatus>"
+                )
+            sent.append((req.path, await req.text()))
+            return web.Response(status=204)
+
+        app = web.Application()
+        app.router.add_route("*", "/{tail:.*}", handler)
+        async with TestServer(app) as server:
+            driver = NativePTZ(camera(port=server.port))
+            self.assertTrue(await driver.request("absolute_120"))
+        self.assertEqual(sent[0][0], "/ISAPI/PTZCtrl/channels/3/absolute")
+        self.assertIn("<azimuth>55</azimuth>", sent[0][1])
+        self.assertIn("<elevation>-20</elevation>", sent[0][1])
+        self.assertIn("<absoluteZoom>120</absoluteZoom>", sent[0][1])
+
+    def test_native_sdk_zoom_units_and_position_fallback(self):
+        sdk = Mock()
+        sdk.NET_DVR_STDXMLConfig.return_value = False
+
+        def read(session, code, channel, out, size, written):
+            out._obj[:] = (
+                [0, 0, 0, 0, 0x10, 0x250] if code == 294 else [0, 0x1750, 0x150, 0x120]
+            )
+            written._obj.value = size
+            return True
+
+        sdk.NET_DVR_GetDVRConfig.side_effect = read
+        self.assertEqual(read_ptz(sdk, 1, 3, "zoom_range"), [10, 250])
+        self.assertEqual(read_ptz(sdk, 1, 3, "zoom_status"), [1750, 150, 120])
+        self.assertEqual(read_ptz(sdk, 1, 3, "status"), [1750, 150])
+        position(sdk, 1, 3, "absolute_150")
+        args = sdk.NET_DVR_SetDVRConfig.call_args.args
+        self.assertEqual(args[:3], (1, 292, 3))
+        self.assertEqual(list(args[3]._obj), [4, 0, 0, 0x150])
+        self.assertFalse(position(sdk, 1, 3, "absolute_10000"))
+
+    async def test_tracking_lens_and_feedback_loss(self):
+        for source, mode in (("hikvision", "absolute"), ("hcnetsdk", "relative")):
+            cam = camera(source, autotracking={"enabled": True, "zooming": mode})
+            replies = {
+                "capabilities": capabilities(CAPS),
+                "presets": presets(PRESETS),
+                "status": False,
+                "zoom_range": [10, 110],
+                "zoom_status": [40, 20, 30],
+                "absolute_60": True,
+                "move_relative_0.5_0_0.4": True,
+            }
+            driver = NativePTZ(cam, NS(route=1) if source == "hcnetsdk" else None)
+            driver.request = AsyncMock(side_effect=replies.get)
+            metrics = PTZMetrics(autotracker_enabled=True)
+            tracker = TrackingControl(
+                NS(loop=asyncio.get_running_loop(), cams={}),
+                {"door": driver},
+                {"door": metrics},
+            )
+            self.assertTrue(await tracker._init_onvif("door"))
+            self.assertAlmostEqual(metrics.zoom_level.value, 0.2)
+            self.assertEqual((metrics.min_zoom.value, metrics.max_zoom.value), (0, 1))
+            if mode == "absolute":
+                await tracker._zoom_absolute("door", 0.5, 1)
+                driver.request.assert_awaited_with("absolute_60")
+            else:
+                await tracker._move_relative("door", 0.5, 0, 0.4, 1)
+                driver.request.assert_awaited_with("move_relative_0.5_0_0.4")
+            replies["zoom_status"] = [40, 20, 60]
+            self.assertTrue(await tracker.moving("door"))
+            self.assertAlmostEqual(metrics.zoom_level.value, 0.5)
+            replies["zoom_status"] = None
+            await tracker.get_camera_status("door")
+            self.assertFalse(tracker.cams["door"]["init"])
+            self.assertTrue(metrics.motor_stopped.is_set())
+            replies["zoom_range"] = None
+            self.assertFalse(await tracker._init_onvif("door"))
+
     async def test_http(self):
         requests = []
 
@@ -147,9 +349,9 @@ class TestPTZ(unittest.IsolatedAsyncioTestCase):
                 "move_relative_1_-1",
             ]:
                 self.assertTrue(await driver.command(command))
-            self.assertIn("<pan>-57</pan>", requests[2][2])
-            self.assertIn("<pan>0</pan>", requests[3][2])
-            self.assertIn("<zoom>57</zoom>", requests[4][2])
+            self.assertIn("<pan>-57</pan>", requests[-8][2])
+            self.assertIn("<pan>0</pan>", requests[-7][2])
+            self.assertIn("<zoom>57</zoom>", requests[-6][2])
             self.assertIn("<focus>0</focus>", requests[-3][2])
             self.assertTrue(requests[-2][1].endswith("/3/presets/2/goto"))
             self.assertTrue(requests[-1][1].endswith("/3/position3D"))
@@ -158,7 +360,9 @@ class TestPTZ(unittest.IsolatedAsyncioTestCase):
 
     async def test_safety_stop(self):
         driver = NativePTZ(camera())
-        driver.request = AsyncMock(return_value=True)
+        driver.request = AsyncMock(
+            side_effect=lambda op: {"capabilities": ["pt"], "presets": {}}.get(op, True)
+        )
         await driver.command("move_left")
         driver.schedule_stop(0.001)
         await asyncio.sleep(0.05)

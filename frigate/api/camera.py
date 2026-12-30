@@ -27,7 +27,7 @@ from frigate.api.auth import (
     require_role,
 )
 from frigate.api.config_util import camera_event_settings, swap_runtime_config
-from frigate.api.defs.request.app_body import CameraSetBody
+from frigate.api.defs.request.app_body import CameraSetBody, NativeProbeBody
 from frigate.api.defs.tags import Tags
 from frigate.config import FrigateConfig
 from frigate.config.camera.updater import (
@@ -654,6 +654,14 @@ async def _connect_onvif_camera(
 
     # Both encodings failed authentication; surface the original fault.
     raise first_error
+
+
+@router.post("/ptz/probe", dependencies=[Depends(require_role(["admin"]))])
+async def native_ptz_probe(body: NativeProbeBody):
+    """Read native device and stream capabilities without arming or moving."""
+    from frigate.ptz.probe import probe
+
+    return await probe(body)
 
 
 @router.get(

@@ -253,15 +253,21 @@ def main() -> int:
             with output_lock:
                 print(json.dumps(message), file=output, flush=True)
 
-        devices = {
-            name: Device(**settings)
-            for name, settings in json.loads(sys.stdin.buffer.readline()).items()
-        }
+        config = json.loads(sys.stdin.buffer.readline())
         library = sdk_path(platform.machine())
         # AudioIntercom opens its supporting libraries relative to the CWD.
         os.chdir(library.parent)
         try:
-            Worker(ct.CDLL(str(library)), emit).run(devices, sys.stdin.buffer)
+            native = ct.CDLL(str(library))
+            if sys.argv[1:] == ["--probe"]:
+                from frigate.ptz.probe import probe_sdk
+
+                with sdk.initialize(native, lambda *_: None, lambda *_: None):
+                    with sdk.login_device(native, **config.pop("login")) as session:
+                        emit(probe_sdk(native, session, **config))
+                return 0
+            devices = {name: Device(**settings) for name, settings in config.items()}
+            Worker(native, emit).run(devices, sys.stdin.buffer)
         except sdk.SDKError as error:
             emit(None, "error", error.code)
             return 1

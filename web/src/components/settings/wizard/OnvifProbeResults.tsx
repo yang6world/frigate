@@ -95,19 +95,16 @@ export default function OnvifProbeResults({
   }
 
   const rtspCandidates = (probeResult.rtsp_candidates || []).filter(
-    (c) => c.source === "GetStreamUri",
+    (c) => c.source === "GetStreamUri" || c.source === "channel",
   );
 
-  if (probeResult?.success && rtspCandidates.length === 0) {
-    return (
-      <div className="space-y-4">
-        <Alert variant="destructive">
-          <CiCircleAlert className="size-5" />
-          <AlertTitle>{t("cameraWizard.step2.noRtspCandidates")}</AlertTitle>
-        </Alert>
-      </div>
-    );
-  }
+  const noStreams = rtspCandidates.length === 0 && (
+    <Alert variant="destructive">
+      <CiCircleAlert className="size-5" />
+      <AlertTitle>{t("cameraWizard.step2.noRtspCandidates")}</AlertTitle>
+    </Alert>
+  );
+  if (noStreams && !probeResult.stream_paths) return noStreams;
 
   return (
     <>
@@ -167,22 +164,27 @@ export default function OnvifProbeResults({
                   {t("cameraWizard.step2.ptzSupport")}:
                 </span>{" "}
                 <span className="text-primary-variant">
-                  {probeResult.ptz_supported
-                    ? t("button.yes", { ns: "common" })
-                    : t("button.no", { ns: "common" })}
+                  {probeResult.ptz_supported === null
+                    ? t("cameraWizard.step2.unknownSupport")
+                    : probeResult.ptz_supported
+                      ? t("button.yes", { ns: "common" })
+                      : t("button.no", { ns: "common" })}
                 </span>
               </div>
             )}
-            {probeResult.ptz_supported && probeResult.autotrack_supported && (
-              <div>
-                <span className="text-muted-foreground">
-                  {t("cameraWizard.step2.autotrackingSupport")}:
-                </span>{" "}
-                <span className="text-primary-variant">
-                  {t("button.yes", { ns: "common" })}
-                </span>
-              </div>
-            )}
+            {probeResult.ptz_supported &&
+              (probeResult.autotrack_supported || probeResult.stream_paths) && (
+                <div>
+                  <span className="text-muted-foreground">
+                    {t("cameraWizard.step2.autotrackingSupport")}:
+                  </span>{" "}
+                  <span className="text-primary-variant">
+                    {probeResult.autotrack_supported
+                      ? t("button.yes", { ns: "common" })
+                      : t("button.no", { ns: "common" })}
+                  </span>
+                </div>
+              )}
             {probeResult.ptz_supported &&
               probeResult.presets_count !== undefined && (
                 <div>
@@ -198,6 +200,7 @@ export default function OnvifProbeResults({
         </Card>
       </div>
       <div className="space-y-2">
+        {noStreams}
         {rtspCandidates.length > 0 && (
           <div className="mt-5 space-y-2">
             <div className="text-sm">

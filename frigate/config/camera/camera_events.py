@@ -242,12 +242,6 @@ class CameraEventsConfig(FrigateBaseModel):
         if (
             manual
             and self.autotracking.enabled
-            and self.autotracking.zooming != "disabled"
-        ):
-            raise ValueError("Hikvision autotracking requires pan/tilt only")
-        if (
-            manual
-            and self.autotracking.enabled
             and self.autotracking.calibrate_on_startup
             and not self.autotracking.return_preset
         ):

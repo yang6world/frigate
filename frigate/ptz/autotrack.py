@@ -477,6 +477,8 @@ class PtzAutoTracker:
             logger.info(f"Calibration for {camera} in progress: 0% complete")
 
             for i in range(2):
+                if camera in self.native_ptz and not self.onvif.cams[camera]["init"]:
+                    return
                 # absolute move to 0 - fully zoomed out
                 await self.onvif._zoom_absolute(
                     camera,
@@ -487,6 +489,8 @@ class PtzAutoTracker:
                 while not self.ptz_metrics[camera].motor_stopped.is_set():
                     await self.onvif.get_camera_status(camera)
 
+                if camera in self.native_ptz and not self.onvif.cams[camera]["init"]:
+                    return
                 zoom_out_values.append(self.ptz_metrics[camera].zoom_level.value)
 
                 await self.onvif._zoom_absolute(
@@ -565,6 +569,8 @@ class PtzAutoTracker:
 
                     zoom_in_values.append(self.ptz_metrics[camera].zoom_level.value)
 
+            if camera in self.native_ptz and not self.onvif.cams[camera]["init"]:
+                return
             self.ptz_metrics[camera].max_zoom.value = max(zoom_in_values)
             self.ptz_metrics[camera].min_zoom.value = min(zoom_out_values)
 
