@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import aiohttp
 
-from . import isapi, onvif, sdk_manager
+from . import backchannel, isapi, onvif, sdk_manager
 from .controls import Controls
 from .debug import Diagnostics
 from .discovery import Catalog, keys
@@ -180,6 +180,11 @@ class NetworkInputs(threading.Thread):
             and camera.camera_events.receives
         ]
         if self.controls:
+            tasks.extend(
+                asyncio.create_task(backchannel.serve(name, control))
+                for name, control in self.controls.items()
+                if control.config.camera_events.talk
+            )
             tasks.append(
                 asyncio.create_task(sdk_manager.run(self.controls, self._report))
             )

@@ -342,7 +342,17 @@ when retiring the bridge. Keep the original video and audio stream.
   speaker session runs per camera. Microphone data never goes to MQTT.
   Frigate's FFmpeg encodes mono AAC (8 or 16 kHz, ADTS) or G.711 (8 kHz)
   according to the SDK audio query. Firmware compatibility must be checked
-  before relying on speaker output. This path is specific to Frigate's web UI.
+  before relying on speaker output.
+- With `source: hcnetsdk` and `talk: true`, restarting Frigate also adds an
+  audio-only go2rtc producer to the camera's primary stream. Use an existing
+  go2rtc stream named after the camera or the first entry in `live.streams`.
+  Streams shared between cameras are skipped to avoid ambiguous routing.
+  The generated source accepts WebRTC PCMA at 8 kHz. FFmpeg converts it to
+  16 kHz PCM and sends it over a local Unix socket to the same speaker
+  session. The original Frigate microphone continues to work directly.
+  No additional port, arbitrary exec permission or SDK login is required.
+  Restrict access to go2rtc and the restream ports to trusted clients.
+  Home Assistant must be able to reach the advertised WebRTC candidates.
 
 ## Recording and Home Assistant
 

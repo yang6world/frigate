@@ -143,6 +143,13 @@ def go2rtc_camera_stream(request: Request, stream_name: str):
             status_code=500,
         )
     stream_data = r.json()
+    # A direct Frigate microphone also holds the SDK speaker outside go2rtc.
+    controls = getattr(getattr(request.app, "dispatcher", None), "sdk_controls", {})
+    if controls and any(
+        name in controls and controls[name].speaker is not None
+        for name in _get_stream_owner_cameras(request, stream_name)
+    ):
+        stream_data["speaker_busy"] = True
     for producer in stream_data.get("producers", []):
         producer["url"] = clean_camera_user_pass(producer.get("url", ""))
     return JSONResponse(content=stream_data)

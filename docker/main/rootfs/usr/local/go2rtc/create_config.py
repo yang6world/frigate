@@ -9,6 +9,7 @@ from typing import Any
 from ruamel.yaml import YAML
 
 sys.path.insert(0, "/opt/frigate")
+from frigate.camera_events.backchannel import add_backchannels
 from frigate.config.env import substitute_frigate_vars
 from frigate.const import BIRDSEYE_PIPE
 from frigate.ffmpeg_presets import parse_preset_hardware_acceleration_encode
@@ -168,6 +169,8 @@ for name in list(go2rtc_config.get("streams", {})):
             )
             del go2rtc_config["streams"][name]
             continue
+
+add_backchannels(config, ffmpeg_path)
 
 # add birdseye restream stream if enabled
 if config.get("birdseye", {}).get("restream", False):
