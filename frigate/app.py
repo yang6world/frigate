@@ -345,7 +345,12 @@ class FrigateApp:
         self.dispatcher.profile_manager = self.profile_manager
 
     def start_detectors(self) -> None:
-        for name in self.config.cameras.keys():
+        detector_cameras = [
+            name
+            for name, camera in self.config.cameras.items()
+            if camera.camera_events.needs_detector
+        ]
+        for name in detector_cameras:
             try:
                 largest_frame = max(
                     [
@@ -377,7 +382,7 @@ class FrigateApp:
             self.detectors[name] = ObjectDetectProcess(
                 name,
                 self.detection_queue,
-                list(self.config.cameras.keys()),
+                detector_cameras,
                 self.config,
                 detector_config,
                 self.stop_event,

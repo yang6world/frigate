@@ -140,6 +140,7 @@ class CameraInput(FrigateBaseModel):
 
 class CameraFfmpegConfig(FfmpegConfig):
     inputs: list[CameraInput] = Field(
+        default_factory=list,
         title="Camera inputs",
         description="List of input stream definitions (paths and roles) for this camera.",
     )
@@ -152,7 +153,7 @@ class CameraFfmpegConfig(FfmpegConfig):
         if len(roles) != len(set(roles)):
             raise ValueError("Each input role may only be used once.")
 
-        if "detect" not in roles:
+        if v and "detect" not in roles:
             raise ValueError("The detect role is required.")
 
         return v

@@ -8,6 +8,7 @@ from multiprocessing.managers import DictProxy, SyncManager
 from multiprocessing.synchronize import Event as MpEvent
 
 from frigate.camera import CameraMetrics, PTZMetrics
+from frigate.camera_events.frames import CameraFrameQueue
 from frigate.config import FrigateConfig
 from frigate.config.camera import CameraConfig
 from frigate.config.camera.updater import (
@@ -79,6 +80,8 @@ class CameraMaintainer(threading.Thread):
         # create or update region grids for each camera
         for camera in self.config.cameras.values():
             assert camera.name is not None
+            if not camera.camera_events.needs_detector:
+                continue
             self.region_grids[camera.name] = get_camera_regions_grid(
                 camera.name,
                 camera.detect,
@@ -113,13 +116,17 @@ class CameraMaintainer(threading.Thread):
             logger.info(f"Camera processor not started for disabled camera {name}")
             return
 
-        camera_stop_event = self.__ensure_camera_stop_event(name)
-
         if runtime:
             self.camera_metrics[name] = CameraMetrics(self.metrics_manager)
             self.ptz_metrics[name] = PTZMetrics(
                 autotracker_enabled=config.onvif.autotracking.enabled
             )
+
+        if not config.camera_events.needs_detector:
+            return
+
+        camera_stop_event = self.__ensure_camera_stop_event(name)
+        if runtime:
             self.region_grids[name] = get_camera_regions_grid(
                 name,
                 config.detect,
@@ -164,6 +171,8 @@ class CameraMaintainer(threading.Thread):
     def __start_camera_capture(
         self, name: str, config: CameraConfig, runtime: bool = False
     ) -> None:
+        if config.live.on_demand:
+            return
         if not config.enabled_in_config:
             logger.info(f"Capture process not started for disabled camera {name}")
             return
@@ -176,12 +185,19 @@ class CameraMaintainer(threading.Thread):
             frame_size = config.frame_shape_yuv[0] * config.frame_shape_yuv[1]
             self.frame_manager.create(f"{config.name}_frame{i}", frame_size)
 
+        metrics = self.camera_metrics[name]
+        frame_queue = metrics.frame_queue
+        if not config.camera_events.needs_detector:
+            frame_queue = CameraFrameQueue(
+                name, self.detected_frames_queue, metrics, self.ptz_metrics[name]
+            )
         capture_process = CameraCapture(
             config,
             count,
-            self.camera_metrics[name],
+            metrics,
             camera_stop_event,
             self.config.logger,
+            frame_queue=frame_queue,
         )
         capture_process.daemon = True
         self.capture_processes[name] = capture_process

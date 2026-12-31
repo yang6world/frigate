@@ -8,6 +8,7 @@ import os
 import subprocess as sp
 import time
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path as FilePath
 from typing import Any
 from urllib.parse import unquote
@@ -186,6 +187,16 @@ async def camera_ptz_info(request: Request, camera_name: str):
         )
 
 
+@lru_cache(maxsize=16)
+def _idle_preview(extension: Extension, height: int) -> bytes:
+    """Serve a neutral play icon without reading an old frame or starting a stream."""
+    width = max(1, height * 16 // 9)
+    canvas = np.full((height, width, 3), (42, 30, 22), dtype=np.uint8)
+    triangle = np.array([(0.45, 0.35), (0.45, 0.65), (0.6, 0.5)]) * (width, height)
+    cv2.fillConvexPoly(canvas, triangle.astype(np.int32), (240, 240, 240), cv2.LINE_AA)
+    return cv2.imencode(f".{extension.value}", canvas)[1].tobytes()
+
+
 @router.get(
     "/{camera_name}/latest.{extension}",
     dependencies=[Depends(require_camera_access)],
@@ -211,6 +222,13 @@ async def latest_frame(
 
     camera_config = request.app.frigate_config.cameras.get(camera_name)
     if camera_config is not None:
+        if camera_config.live.on_demand:
+            height = max(1, min(params.height or 360, 1080))
+            return Response(
+                content=_idle_preview(extension, height),
+                media_type=extension.get_mime_type(),
+                headers={"Cache-Control": "private, max-age=60"},
+            )
         frame = frame_processor.get_current_frame(camera_name, draw_options)
         retry_interval = float(camera_config.ffmpeg.retry_interval or 10)
 

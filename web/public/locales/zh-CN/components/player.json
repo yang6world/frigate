@@ -1,4 +1,5 @@
 {
+  "onDemand": "点击直播",
   "noRecordingsFoundForThisTime": "找不到此次录制",
   "noPreviewFound": "没有找到预览",
   "noPreviewFoundFor": "没有在 {{cameraName}} 下找到预览",

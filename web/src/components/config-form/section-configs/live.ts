@@ -4,18 +4,19 @@ const live: SectionConfigOverrides = {
   base: {
     sectionDocs: "/configuration/live",
     restartRequired: [],
-    fieldOrder: ["streams", "height", "quality"],
+    fieldOrder: ["mode", "streams", "height", "quality"],
     fieldGroups: {},
     hiddenFields: ["enabled_in_config"],
     advancedFields: ["height", "quality"],
   },
   global: {
     restartRequired: ["streams", "height", "quality"],
-    hiddenFields: ["streams"],
+    hiddenFields: ["streams", "mode"],
   },
   camera: {
-    restartRequired: ["height", "quality"],
+    restartRequired: ["mode", "height", "quality"],
     uiSchema: {
+      mode: { "ui:options": { size: "md", enumI18nPrefix: "liveStreamMode" } },
       streams: {
         "ui:field": "LiveStreamsField",
         "ui:options": {

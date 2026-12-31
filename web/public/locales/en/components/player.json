@@ -1,4 +1,5 @@
 {
+  "onDemand": "Open live view",
   "noRecordingsFoundForThisTime": "No recordings found for this time",
   "noPreviewFound": "No Preview Found",
   "noPreviewFoundFor": "No Preview Found for {{cameraName}}",

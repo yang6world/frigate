@@ -104,6 +104,36 @@ async function streamNameRow(page: Page, name: string) {
 }
 
 test.describe("camera live playback streams @medium", () => {
+  test("saving on-demand mode requests a restart @mobile", async ({
+    frigateApp,
+  }) => {
+    const { page } = frigateApp;
+    const { capturedConfig } = await installRoutes(page);
+    // The shared fixture predates the camera-only playback schema.
+    const schema = structuredClone(CONFIG_SCHEMA);
+    schema.$defs.CameraConfig.properties.live.$ref =
+      "#/$defs/CameraPlaybackConfig";
+    const playback = structuredClone(schema.$defs.CameraLiveConfig);
+    playback.properties.mode = {
+      type: "string",
+      title: "Stream mode",
+      enum: ["continuous", "on_demand"],
+      default: "continuous",
+    };
+    schema.$defs.CameraPlaybackConfig = playback;
+    await page.route("**/api/config/schema.json", (route) =>
+      route.fulfill({ json: schema }),
+    );
+    await frigateApp.goto(SETTINGS_URL);
+    await page.getByRole("combobox").filter({ hasText: "Continuous" }).click();
+    await page.getByRole("option", { name: "On demand" }).click();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect.poll(capturedConfig).toMatchObject({
+      config_data: { cameras: { front_door: { live: { mode: "on_demand" } } } },
+      requires_restart: 1,
+    });
+  });
+
   test("switching cameras updates the stream name field", async ({
     frigateApp,
   }) => {

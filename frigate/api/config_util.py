@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 
 from frigate.config import FrigateConfig
+from frigate.config.camera import CameraConfig
 from frigate.config.camera.updater import (
     CameraConfigUpdateEnum,
     CameraConfigUpdateTopic,
@@ -39,6 +40,13 @@ def swap_runtime_config(app: FastAPI, config: FrigateConfig) -> None:
     re-layered last: the swap rebuilt every camera from yaml, so without this a
     camera the user turned off would silently come back on.
     """
+    # A mode change creates or removes capture workers at restart. Subsequent
+    # hot updates must still describe the workers actually running.
+    for name, camera in config.cameras.items():
+        running = app.frigate_config.cameras.get(name)
+        if isinstance(running, CameraConfig) and running.live.mode != camera.live.mode:
+            config.cameras[name] = running
+
     app.frigate_config = config
 
     if app.config_holder is not None:

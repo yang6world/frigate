@@ -25,6 +25,42 @@ disables FFmpeg, live view, recording, or separately enabled HCNetSDK controls.
 Recordings still depend on the configured recording policies. In Off mode
 there are no video detections to retain, so use continuous recording if needed.
 
+Camera and Off mode forward decoded frames directly to the frame consumer.
+They skip per-camera motion analysis, tracking workers and detector buffers.
+Frigate still starts the shared detector processes for the installation.
+
+## On-demand live viewing
+
+For a camera that should only connect while someone watches, choose **Live
+playback > Stream mode > On demand** in the camera settings and restart
+Frigate. The default is `continuous`. Use a dedicated go2rtc stream. When
+the stream name matches the camera name, this is sufficient:
+
+```yaml
+go2rtc:
+  streams:
+    robot: rtsp://robot.example/stream
+cameras:
+  robot:
+    live:
+      mode: on_demand
+```
+
+For a different stream name, set `live.streams`, for example
+`streams: {HD: robot_main}`. Existing FFmpeg inputs may stay in YAML.
+On-demand mode skips capture, recording, detection, camera event providers,
+background previews and Birdseye. The dashboard and latest-image API show
+a placeholder. Opening the live view uses go2rtc via MSE or WebRTC.
+
+Update the Frigate Home Assistant integration as well so it accepts idle
+cameras at zero FPS and skips background speaker probes. Playing audio
+through the HA speaker can start video. The integration checks for a native
+go2rtc backchannel at playback time and closes its session when playback
+ends. HCNetSDK talk requires continuous mode. Leave go2rtc and Home
+Assistant stream preloading off. A live dashboard card, another camera
+using the same stream, or an external RTSP player counts as a viewer.
+go2rtc releases the source once all clients disconnect.
+
 ## PTZ using a single provider
 
 Select the camera provider in Camera events, enable PTZ and restart. Keep

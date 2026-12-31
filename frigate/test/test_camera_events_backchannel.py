@@ -33,6 +33,10 @@ class TestBackchannel(unittest.IsolatedAsyncioTestCase):
         add_backchannels(config, "/ffmpeg")
         self.assertEqual(streams["door"], "rtsp://camera")
         events["talk"] = True
+        cameras["door"]["live"] = {"mode": "on_demand"}
+        add_backchannels(config, "/ffmpeg")
+        self.assertEqual(streams["door"], "rtsp://camera")
+        cameras["door"].pop("live")
         cameras["other"] = {"live": {"streams": {"main": "door"}}}
         add_backchannels(config, "/ffmpeg")
         self.assertEqual(streams["door"], "rtsp://camera")

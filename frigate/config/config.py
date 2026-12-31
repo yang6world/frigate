@@ -51,6 +51,7 @@ from .camera.camera_events import (
 from .camera.detect import DetectConfig
 from .camera.ffmpeg import FfmpegConfig
 from .camera.genai import GenAIConfig, GenAIRoleEnum
+from .camera.live import configure_on_demand
 from .camera.mask import ObjectMaskConfig
 from .camera.motion import MotionConfig
 from .camera.notification import NotificationConfig
@@ -794,6 +795,10 @@ class FrigateConfig(FrigateBaseModel):
             camera_config: CameraConfig = CameraConfig.model_validate(
                 {"name": name, **merged_config}
             )
+            if camera_config.live.on_demand:
+                configure_on_demand(
+                    camera_config, self.go2rtc.model_dump().get("streams") or {}
+                )
 
             if camera_config.ffmpeg.hwaccel_args == "auto":
                 camera_config.ffmpeg.hwaccel_args = self.ffmpeg.hwaccel_args

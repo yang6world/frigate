@@ -18,6 +18,8 @@ export default function useCameraLiveMode(
 
     const streamNames = new Set<string>();
     cameras.forEach((camera) => {
+      // A go2rtc metadata probe opens the upstream connection.
+      if (camera.live.mode === "on_demand") return;
       if (activeStreams && activeStreams[camera.name]) {
         const selectedStreamName = activeStreams[camera.name];
         const isRestreamed = Object.keys(config.go2rtc.streams || {}).includes(

@@ -220,6 +220,10 @@
     }
   },
   "live": {
+    "mode": {
+      "label": "Stream mode",
+      "description": "On demand connects when you watch live video or play audio through the Home Assistant speaker. It disables recording, detection and background previews. Restart to apply."
+    },
     "label": "Live playback",
     "description": "Settings used by the Web UI to control live stream selection, resolution and quality.",
     "streams": {

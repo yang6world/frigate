@@ -1661,7 +1661,12 @@ def calculate_shm_requirements(config) -> dict:
     cam_total_frame_size = 0.0
 
     for camera in config.cameras.values():
-        if camera.enabled_in_config and camera.detect.width and camera.detect.height:
+        if (
+            camera.enabled_in_config
+            and not camera.live.on_demand
+            and camera.detect.width
+            and camera.detect.height
+        ):
             cam_total_frame_size += round(
                 (camera.detect.width * camera.detect.height * 1.5 + 270480) / 1048576,
                 1,

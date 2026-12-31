@@ -28,7 +28,7 @@ from .birdseye import BirdseyeCameraConfig
 from .camera_events import CameraEventsConfig
 from .detect import DetectConfig
 from .ffmpeg import CameraFfmpegConfig, CameraInput
-from .live import CameraLiveConfig
+from .live import CameraPlaybackConfig
 from .motion import MotionConfig
 from .mqtt import CameraMqttConfig
 from .notification import NotificationConfig
@@ -100,11 +100,12 @@ class CameraConfig(FrigateBaseModel):
         description="Settings for face detection and recognition for this camera.",
     )
     ffmpeg: CameraFfmpegConfig = Field(
+        default_factory=CameraFfmpegConfig,
         title="Streams (FFmpeg)",
         description="Camera stream inputs and FFmpeg options, including binary path, args, hwaccel, and per-role output args.",
     )
-    live: CameraLiveConfig = Field(
-        default_factory=CameraLiveConfig,
+    live: CameraPlaybackConfig = Field(
+        default_factory=CameraPlaybackConfig,
         title="Live playback",
         description="Settings used by the Web UI to control live stream selection, resolution and quality.",
     )
@@ -219,8 +220,9 @@ class CameraConfig(FrigateBaseModel):
                 for (name, z), color in zip(config["zones"].items(), colors)
             }
 
+        inputs = (config.get("ffmpeg") or {}).get("inputs") or []
         # add roles to the input if there is only one
-        if len(config["ffmpeg"]["inputs"]) == 1:
+        if len(inputs) == 1:
             has_audio = "audio" in config["ffmpeg"]["inputs"][0].get("roles", [])
 
             config["ffmpeg"]["inputs"][0]["roles"] = [
@@ -232,6 +234,8 @@ class CameraConfig(FrigateBaseModel):
                 config["ffmpeg"]["inputs"][0]["roles"].append("audio")
 
         super().__init__(**config)
+        if not self.live.on_demand and not self.ffmpeg.inputs:
+            raise ValueError("Continuous capture requires an FFmpeg detect input")
 
     @property
     def frame_shape(self) -> tuple[int, int]:
@@ -262,6 +266,9 @@ class CameraConfig(FrigateBaseModel):
 
     def _build_ffmpeg_cmds(self):
         """Build ffmpeg commands from the current ffmpeg config."""
+        if self.live.on_demand:
+            self._ffmpeg_cmds = []
+            return
         ffmpeg_cmds = []
         for ffmpeg_input in self.ffmpeg.inputs:
             ffmpeg_cmd = self._get_ffmpeg_cmd(ffmpeg_input)

@@ -102,6 +102,8 @@ class OutputProcess(FrigateProcess):
         birdseye: Birdseye | None,
     ) -> None:
         camera_config = self.config.cameras[camera]
+        if camera_config.live.on_demand:
+            return
         jsmpeg_cameras[camera] = JsmpegCamera(
             camera_config, self.config, self.stop_event, websocket_server
         )

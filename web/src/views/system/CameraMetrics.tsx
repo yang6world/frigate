@@ -319,7 +319,11 @@ export default function CameraMetrics({
           Object.values(config.cameras)
             .sort((a, b) => a.ui.order - b.ui.order)
             .map((camera) => {
-              if (camera.enabled && !isReplayCamera(camera.name)) {
+              if (
+                camera.enabled &&
+                camera.live.mode !== "on_demand" &&
+                !isReplayCamera(camera.name)
+              ) {
                 return (
                   <Fragment key={camera.name}>
                     {probeCameraName == camera.name && (

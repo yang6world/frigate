@@ -103,6 +103,7 @@ export interface CameraConfig {
     roles: string[];
   }[];
   live: {
+    mode?: "continuous" | "on_demand";
     height: number;
     quality: number;
     streams: { [key: string]: string };

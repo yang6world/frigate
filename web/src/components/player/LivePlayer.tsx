@@ -22,7 +22,7 @@ import { TbExclamationCircle } from "react-icons/tb";
 import { TooltipPortal } from "@radix-ui/react-tooltip";
 import { baseUrl } from "@/api/baseUrl";
 import { PlayerStats } from "./PlayerStats";
-import { LuVideoOff } from "react-icons/lu";
+import { LuCirclePlay, LuVideoOff } from "react-icons/lu";
 import { Trans, useTranslation } from "react-i18next";
 import { useCameraFriendlyName } from "@/hooks/use-camera-friendly-name";
 import { ImageShadowOverlay } from "../overlay/ImageShadowOverlay";
@@ -251,6 +251,39 @@ export default function LivePlayer({
 
   if (!cameraConfig) {
     return <ActivityIndicator />;
+  }
+
+  // Both dashboard layouts pass cameraRef. Never mount a media player for
+  // these tiles, even if the dashboard is configured to play all streams.
+  if (
+    cameraConfig.live.mode === "on_demand" &&
+    !containerRef &&
+    cameraEnabled
+  ) {
+    return (
+      <div
+        ref={cameraRef}
+        data-camera={cameraConfig.name}
+        className={cn(
+          "relative flex w-full cursor-pointer items-center justify-center",
+          className,
+        )}
+        onAuxClick={(e) => {
+          if (e.button === 1)
+            window.open(`${baseUrl}#${cameraConfig.name}`, "_blank");
+        }}
+      >
+        <button
+          type="button"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-[inherit] bg-slate-900 text-white hover:bg-slate-800"
+          onClick={onClick}
+        >
+          <LuCirclePlay className="size-9" />
+          <span className="max-w-[90%] truncate text-sm">{cameraName}</span>
+          <span className="text-xs text-slate-300">{t("onDemand")}</span>
+        </button>
+      </div>
+    );
   }
 
   let player;

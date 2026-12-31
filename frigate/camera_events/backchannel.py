@@ -31,6 +31,8 @@ def add_backchannels(config: dict, ffmpeg: str) -> None:
         names = list(live.values()) if isinstance(live, dict) else []
         for stream in [name, *names]:
             owners.setdefault(stream, set()).add(name)
+        if (camera.get("live") or {}).get("mode") == "on_demand":
+            continue
         events = camera.get("camera_events") or {}
         if events.get("source") != "hcnetsdk" or events.get("talk") is not True:
             continue

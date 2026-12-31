@@ -182,7 +182,7 @@ export function useCameraActivity(
       return false;
     }
 
-    if (!camera?.name) {
+    if (!camera?.name || camera.live?.mode === "on_demand") {
       return false;
     }
 

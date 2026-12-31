@@ -796,6 +796,24 @@ def apply_section_update(camera_config, section: str, update: dict) -> str | Non
     if current is None:
         return f"Section '{section}' not found on camera '{camera_config.name}'"
 
+    if section == "live" and update.get("mode", current.mode) != current.mode:
+        return "Changing the stream mode requires a restart"
+    if (
+        section == "ffmpeg"
+        and "inputs" in update
+        and not update["inputs"]
+        and not camera_config.live.on_demand
+    ):
+        return "Continuous capture requires an FFmpeg detect input"
+    if camera_config.live.on_demand is True and section in (
+        "audio",
+        "audio_transcription",
+        "record",
+        "snapshots",
+        "birdseye",
+    ):
+        update = {**update, "enabled": False}
+
     try:
         frame_shape = camera_config.frame_shape
 

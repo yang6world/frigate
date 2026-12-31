@@ -9,6 +9,7 @@
 
 import { test, expect } from "../fixtures/frigate-test";
 import { LivePage } from "../pages/live.page";
+import { configFactory } from "../fixtures/mock-data/config";
 import { installWsFrameCapture, waitForWsFrame } from "../helpers/ws-frames";
 import {
   expectBodyInteractive,
@@ -19,6 +20,44 @@ const PTZ_CAMERA = "front_door";
 const PRESET_NAMES = ["home", "driveway", "front_porch"];
 
 test.describe("Live Dashboard @critical", () => {
+  test("an on-demand camera opens only from its live tile", async ({
+    frigateApp,
+  }) => {
+    const { page } = frigateApp;
+    const config = configFactory({
+      go2rtc: {
+        streams: { front_door: ["rtsp://robot"], backyard: ["rtsp://yard"] },
+      },
+      cameras: { front_door: { live: { mode: "on_demand" } } },
+    });
+    await page.route("**/api/config", (route) =>
+      route.fulfill({ json: config }),
+    );
+    const probes: string[] = [];
+    await page.route("**/api/go2rtc/streams/*", (route) => {
+      probes.push(new URL(route.request().url()).pathname);
+      return route.fulfill({ json: { producers: [], consumers: [] } });
+    });
+    await frigateApp.goto("/");
+    const tile = new LivePage(page, !frigateApp.isMobile).cameraCard(
+      "front_door",
+    );
+    await expect(
+      tile.getByRole("button", { name: /Open live view/ }),
+    ).toBeVisible();
+    await expect.poll(() => probes).toContain("/api/go2rtc/streams/backyard");
+    expect(probes).not.toContain("/api/go2rtc/streams/front_door");
+    await expect(tile.locator("video, img, canvas")).toHaveCount(0);
+    await tile.getByRole("button", { name: /Open live view/ }).click();
+    await expect(page).toHaveURL(/#front_door$/);
+    await expect.poll(() => probes).toContain("/api/go2rtc/streams/front_door");
+    frigateApp.ws.send("front_door/enabled/state", "OFF");
+    await expect(
+      page.getByText("Camera is off", { exact: true }),
+    ).toBeVisible();
+    await expect(page.locator("video")).toHaveCount(0);
+  });
+
   test("every configured camera renders on the dashboard", async ({
     frigateApp,
   }) => {

@@ -180,8 +180,17 @@ export default function LiveCameraView({
     }
   }, [streamNameLoaded, camera.live.streams, streamName, setStreamName]);
 
+  const onDemand = camera.live.mode === "on_demand";
+  const { payload: enabledState } = useEnabledState(camera.name);
+  const cameraEnabled = enabledState === "ON";
+  const streamReady =
+    !onDemand ||
+    (cameraEnabled &&
+      streamNameLoaded &&
+      isRestreamed &&
+      Object.values(camera.live.streams).includes(streamName ?? ""));
   const { data: cameraMetadata } = useSWR<LiveStreamMetadata>(
-    isRestreamed ? `go2rtc/streams/${streamName}` : null,
+    isRestreamed && streamReady ? `go2rtc/streams/${streamName}` : null,
     {
       revalidateOnFocus: false,
       revalidateOnReconnect: false,
@@ -196,10 +205,6 @@ export default function LiveCameraView({
   );
   const sdkTalk = camera.camera_events?.talk === true;
   const supports2WayTalk = sdkTalk || twoWayAudio;
-
-  // camera enabled state
-  const { payload: enabledState } = useEnabledState(camera.name);
-  const cameraEnabled = enabledState === "ON";
 
   // for audio transcriptions
 
@@ -356,7 +361,7 @@ export default function LiveCameraView({
   useSdkTalk(camera.name, sdkTalk && mic, cameraEnabled && !debug, setMic);
 
   useSearchEffect("debug", (value: string) => {
-    if (value === "true") {
+    if (value === "true" && !onDemand) {
       setDebug(true);
     }
 
@@ -381,7 +386,7 @@ export default function LiveCameraView({
       return "jsmpeg";
     }
 
-    if (lowBandwidth) {
+    if (lowBandwidth && !onDemand) {
       return "jsmpeg";
     }
 
@@ -394,7 +399,7 @@ export default function LiveCameraView({
     }
 
     return "mse";
-  }, [lowBandwidth, mic, webRTC, isRestreamed, sdkTalk]);
+  }, [lowBandwidth, mic, webRTC, isRestreamed, sdkTalk, onDemand]);
 
   useKeyboardListener(["m", "Escape"], (key, modifiers) => {
     if (!modifiers.down) {
@@ -512,13 +517,13 @@ export default function LiveCameraView({
           config.go2rtc?.webrtc?.candidates?.length > 0
         ) {
           setWebRTC(true);
-        } else {
+        } else if (!onDemand) {
           setWebRTC(false);
           setLowBandwidth(true);
         }
       }
     },
-    [config, webRTC],
+    [config, webRTC, onDemand],
   );
 
   return (
@@ -783,7 +788,7 @@ export default function LiveCameraView({
                   iOSCompatFullScreen={isIOS}
                   preferredLiveMode={preferredLiveMode}
                   useWebGL={true}
-                  streamName={streamName ?? ""}
+                  streamName={streamReady ? (streamName ?? "") : ""}
                   pip={pip}
                   containerRef={containerRef}
                   setFullResolution={setFullResolution}
@@ -1102,7 +1107,7 @@ function FrigateCameraFeatures({
                   : t("snapshots.enable")
               }
               onClick={() => sendSnapshot(snapshotState == "ON" ? "OFF" : "ON")}
-              disabled={!cameraEnabled}
+              disabled={!cameraEnabled || camera.live.mode === "on_demand"}
             />
             {audioDetectEnabled && (
               <CameraFeatureToggle
@@ -1171,7 +1176,7 @@ function FrigateCameraFeatures({
           isActive={isRecording}
           title={t("manualRecording." + (isRecording ? "stop" : "start"))}
           onClick={handleEventButtonClick}
-          disabled={!cameraEnabled || debug}
+          disabled={!cameraEnabled || debug || camera.live.mode === "on_demand"}
         />
         <CameraFeatureToggle
           className="p-2 md:p-0"
@@ -1466,6 +1471,7 @@ function FrigateCameraFeatures({
                     <Switch
                       className="ml-1"
                       id="debug"
+                      disabled={camera.live.mode === "on_demand"}
                       checked={debug}
                       onCheckedChange={(checked) => setDebug(checked)}
                     />
@@ -1528,6 +1534,7 @@ function FrigateCameraFeatures({
                 )}
                 <FilterSwitch
                   label={t("cameraSettings.snapshots")}
+                  disabled={camera.live.mode === "on_demand"}
                   isChecked={snapshotState == "ON"}
                   onCheckedChange={() =>
                     sendSnapshot(snapshotState == "ON" ? "OFF" : "ON")
@@ -1787,7 +1794,7 @@ function FrigateCameraFeatures({
                       isRecording &&
                         "animate-pulse bg-red-500 hover:bg-red-600",
                     )}
-                    disabled={debug}
+                    disabled={debug || camera.live.mode === "on_demand"}
                   >
                     {t("manualRecording." + (isRecording ? "end" : "start"))}
                   </Button>
@@ -1829,6 +1836,7 @@ function FrigateCameraFeatures({
               <div className="mb-3 flex flex-col">
                 <FilterSwitch
                   label={t("streaming.debugView", { ns: "components/dialog" })}
+                  disabled={camera.live.mode === "on_demand"}
                   isChecked={debug}
                   onCheckedChange={(checked) => setDebug(checked)}
                 />

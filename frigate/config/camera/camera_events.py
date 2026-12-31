@@ -193,6 +193,11 @@ class CameraEventsConfig(FrigateBaseModel):
         return self.mode != "model"
 
     @property
+    def needs_detector(self) -> bool:
+        """Only model and hybrid cameras submit inference requests."""
+        return self.mode in ("model", "hybrid")
+
+    @property
     def receives(self) -> bool:
         return self.mode in ("camera", "hybrid")
 

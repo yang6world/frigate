@@ -665,6 +665,8 @@ class CameraCapture(FrigateProcess):
         camera_metrics: CameraMetrics,
         stop_event: MpEvent,
         log_config: LoggerConfig | None = None,
+        *,
+        frame_queue=None,
     ) -> None:
         super().__init__(
             stop_event,
@@ -675,6 +677,9 @@ class CameraCapture(FrigateProcess):
         self.config = config
         self.shm_frame_count = shm_frame_count
         self.camera_metrics = camera_metrics
+        self.frame_queue = (
+            frame_queue if frame_queue is not None else camera_metrics.frame_queue
+        )
         self.log_config = log_config
 
     def run(self) -> None:
@@ -682,7 +687,7 @@ class CameraCapture(FrigateProcess):
         camera_watchdog = CameraWatchdog(
             self.config,
             self.shm_frame_count,
-            self.camera_metrics.frame_queue,
+            self.frame_queue,
             self.camera_metrics.camera_fps,
             self.camera_metrics.skipped_fps,
             self.camera_metrics.ffmpeg_pid,

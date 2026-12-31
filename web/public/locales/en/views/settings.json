@@ -6,6 +6,10 @@
     "yi_mqtt": "Yi MQTT",
     "onvif": "ONVIF events"
   },
+  "liveStreamMode": {
+    "continuous": "Continuous",
+    "on_demand": "On demand"
+  },
   "cameraEventMode": {
     "model": "Model",
     "camera": "Camera",

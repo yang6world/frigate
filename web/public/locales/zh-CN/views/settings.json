@@ -6,6 +6,10 @@
     "yi_mqtt": "小蚁 MQTT",
     "onvif": "通用 ONVIF 事件"
   },
+  "liveStreamMode": {
+    "continuous": "常驻拉流",
+    "on_demand": "按需直播"
+  },
   "cameraEventMode": {
     "model": "模型",
     "camera": "摄像机",

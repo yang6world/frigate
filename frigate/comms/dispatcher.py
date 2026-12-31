@@ -552,6 +552,8 @@ class Dispatcher:
                     if value and not camera.motion.enabled:
                         camera.motion.enabled = True
                 elif topic == "snapshots":
+                    if camera.live.on_demand is True:
+                        continue
                     camera.snapshots.enabled = value
                 elif topic == "recordings":
                     if value and not camera.record.enabled_in_config:
@@ -904,6 +906,8 @@ class Dispatcher:
 
     def _on_snapshots_command(self, camera_name: str, payload: str) -> None:
         """Callback for snapshots topic."""
+        if self.config.cameras[camera_name].live.on_demand is True:
+            return
         snapshots_settings = self.config.cameras[camera_name].snapshots
 
         if payload == "ON":
