@@ -334,10 +334,10 @@ class TestCameraLights(unittest.IsolatedAsyncioTestCase):
                 role == "admin",
             )
         mqtt = Mock()
-        MqttClient.on_mqtt_command(
+        MqttClient._on_message(
             mqtt,
             None,
             None,
             NS(topic="frigate/door/light/set", retain=True, payload=b"white"),
         )
-        mqtt._dispatcher.assert_not_called()
+        mqtt._callback_queue.put.assert_not_called()

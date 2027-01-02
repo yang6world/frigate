@@ -7,7 +7,7 @@ from pydantic import Field, PrivateAttr, TypeAdapter, model_validator
 
 from frigate.camera_events.metadata import valid_key
 from frigate.config.base import FrigateBaseModel
-from frigate.config.env import EnvString
+from frigate.util.env import EnvString
 
 from .onvif import PtzAutotrackConfig
 from .record import RetainModeEnum

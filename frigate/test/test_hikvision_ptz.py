@@ -296,7 +296,7 @@ class TestPTZ(unittest.IsolatedAsyncioTestCase):
             }
             driver = NativePTZ(cam, NS(route=1) if source == "hcnetsdk" else None)
             driver.request = AsyncMock(side_effect=replies.get)
-            metrics = PTZMetrics(autotracker_enabled=True)
+            metrics = PTZMetrics()
             tracker = TrackingControl(
                 NS(loop=asyncio.get_running_loop(), cams={}),
                 {"door": driver},
@@ -436,8 +436,6 @@ class TestPTZ(unittest.IsolatedAsyncioTestCase):
             stop_time=NS(value=0),
             frame_time=NS(value=42),
             motor_stopped=threading.Event(),
-            tracking_active=threading.Event(),
-            autotracker_enabled=NS(value=True),
         )
         tracker = TrackingControl(
             NS(loop=asyncio.get_running_loop(), cams={}),
@@ -465,7 +463,7 @@ class TestPTZ(unittest.IsolatedAsyncioTestCase):
         dispatcher.config = NS(cameras={"door": cam})
         dispatcher.native_ptz = {"door": driver}
         dispatcher.onvif = NS(loop=asyncio.get_running_loop(), cams={})
-        dispatcher.ptz_metrics = {"door": PTZMetrics(autotracker_enabled=True)}
+        dispatcher.ptz_metrics = {"door": PTZMetrics()}
         dispatcher.publish = Mock()
         dispatcher.config_updater = Mock()
         with patch("frigate.ptz.autotrack.CameraConfigUpdateSubscriber"):
@@ -524,7 +522,10 @@ class TestPTZ(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0)
                 await control.pending["door"]
                 self.assertTrue(tracker.autotracker_init["door"])
-                self.assertTrue(tracker.ptz_metrics["door"].autotracker_enabled.value)
+                self.assertTrue(
+                    tracker.config.cameras["door"].camera_events._tracking_ready
+                )
+                self.assertTrue(settings.enabled)
                 dispatcher.publish.assert_called_with(state, "ON", retain=True)
                 tracker._calibrate_camera.assert_not_called()
                 self.assertEqual(tracker.move_coefficients["door"], [0.1, 0.5])

@@ -82,10 +82,17 @@ export default function Step1NameCamera({
       password: z.string().optional(),
       brandTemplate: z.enum(CAMERA_BRAND_VALUES).optional(),
       probeProtocol: z.enum(["onvif", "isapi", "hcnetsdk"]),
-      probeChannel: z.coerce.number().int().min(1).max(65535),
+      probeChannel: z.coerce.number<number>().int().min(1).max(65535),
       sdkLocal: z.boolean(),
       probeHttps: z.boolean(),
-      onvifPort: z.coerce.number().int().min(1).max(65535).optional(),
+      onvifPort: z.coerce
+        .number<number>({
+          message: t("cameraWizard.step1.errors.onvifPortInvalid"),
+        })
+        .int(t("cameraWizard.step1.errors.onvifPortInvalid"))
+        .min(1, t("cameraWizard.step1.errors.onvifPortInvalid"))
+        .max(65535, t("cameraWizard.step1.errors.onvifPortInvalid"))
+        .optional(),
       useDigestAuth: z.boolean().optional(),
       customUrl: z
         .string()

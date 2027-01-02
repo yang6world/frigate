@@ -87,9 +87,8 @@ class CameraEvents:
             except (ValueError, OSError, aiohttp.ClientError):
                 pass
         config = self.processor.config
-        labels = set(config.model.merged_labelmap.values()) - set(
-            config.model.all_attributes
-        )
+        model = config.model_for_camera(camera)
+        labels = set(model.merged_labelmap.values()) - set(model.all_attributes)
         labels.update(("person", "car", "motion"))
         return {
             "source": settings.source,
@@ -273,12 +272,14 @@ class CameraEvents:
             draw = {"boxes": [{"label": label, "box": [x1, y1, x2 - x1, y2 - y1]}]}
         if frame is not None:
             try:
-                state.save_manual_event_image(frame, event_id, label, draw)
+                has_snapshot = state.save_manual_event_image(
+                    frame, event_id, label, draw
+                )
             except (OSError, cv2.error):
                 logger.exception("Unable to save camera alarm image for %s", camera)
                 has_snapshot = False
             else:
-                if label != "motion":
+                if has_snapshot and label != "motion":
                     self.latest[camera, label] = event_id
                     if scan and not box:
                         scan.snapshots[label] = event_id
@@ -298,6 +299,7 @@ class CameraEvents:
                 f"camera:{source}",
                 draw,
                 0,
+                None,  # Camera alarms do not carry a tracked path.
             ),
             saved_snapshot=has_snapshot,
         )

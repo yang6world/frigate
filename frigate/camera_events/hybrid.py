@@ -71,7 +71,7 @@ class Scanner(threading.Thread):
         from frigate.object_detection.base import RemoteObjectDetector
 
         processor = self.processor
-        model = processor.config.model
+        model = None
         detector = None
         try:
             while not processor.stop_event.is_set():
@@ -84,11 +84,18 @@ class Scanner(threading.Thread):
                     camera = processor.config.cameras.get(self.camera)
                     if not camera or not camera.enabled or not camera.detect.enabled:
                         continue
+                    current_model = processor.config.model_for_camera(self.camera)
+                    if detector is not None and model is not current_model:
+                        detector.detector_subscriber.stop()
+                        detector.shm.close()
+                        detector.out_shm.close()
+                        detector = None
                     if detector is None:
+                        model = current_model
                         detector = RemoteObjectDetector(
                             self.camera,
                             model.merged_labelmap,
-                            processor.detection_queue,
+                            processor.detection_queues[model.scene],
                             model,
                             processor.stop_event,
                         )

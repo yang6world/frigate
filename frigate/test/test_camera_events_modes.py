@@ -64,7 +64,9 @@ class TestModes(unittest.TestCase):
                     self.assertFalse(self.published("events"))
 
     def test_native_tracking_survives_config_swap(self):
-        source = "{mode: model, source: hikvision, host: door, password: test, ptz: true}"
+        source = (
+            "{mode: model, source: hikvision, host: door, password: test, ptz: true}"
+        )
         self.build(source)
         live = self.config.cameras["door"]
         live.onvif.autotracking.enabled = True
@@ -79,13 +81,15 @@ class TestModes(unittest.TestCase):
         dispatcher._runtime_state.load.return_value = {}
         fresh = lifecycle.config_for(source, mqtt=True)
         swap_runtime_config(Mock(dispatcher=dispatcher), fresh)
-        mqtt._set_initial_topics()
+        mqtt._publish_retained_state()
         self.assertEqual(self.published("door/ptz_autotracker/state")[-1], "ON")
         live.onvif.autotracking.enabled = False
         live.camera_events._tracking_ready = False
         dispatcher.publish_autotracker_state("door", "OFF")
-        self.assertFalse(dispatcher.config_updater.publish_update.call_args.args[1].enabled)
-        mqtt._set_initial_topics()
+        self.assertFalse(
+            dispatcher.config_updater.publish_update.call_args.args[1].enabled
+        )
+        mqtt._publish_retained_state()
         self.assertEqual(self.published("door/ptz_autotracker/state")[-1], "OFF")
 
     def test_mqtt_reconnect_uses_native_tracking_readiness(self):
@@ -104,7 +108,7 @@ class TestModes(unittest.TestCase):
         ):
             camera.camera_events._tracking_ready = ready
             tracking.enabled = enabled
-            mqtt._set_initial_topics()
+            mqtt._publish_retained_state()
             self.assertEqual(self.published("door/ptz_autotracker/state")[-1], expected)
 
     def test_motion_state_follows_analysis_on_reconnect_command_and_profile(self):
@@ -136,7 +140,7 @@ class TestModes(unittest.TestCase):
                             self.published("door/motion/state")[-1], expected
                         )
                     for action in (
-                        mqtt._set_initial_topics,
+                        mqtt._publish_retained_state,
                         lambda: dispatcher._on_motion_command("door", "OFF"),
                         lambda: manager._publish_updates({"door": {"detect"}}),
                         lambda: manager._publish_updates({"door": {"motion"}}),
@@ -224,7 +228,9 @@ class TestModes(unittest.TestCase):
         )
 
     def test_sdk_and_yi_catalog(self):
-        self.build("{mode: camera, source: hcnetsdk, host: entrance, password: example}")
+        self.build(
+            "{mode: camera, source: hcnetsdk, host: entrance, password: example}"
+        )
         self.events.network._report("door", "__capability", "car", True)
         self.assertEqual(self.events.catalog.read("door")["declared"], ["car"])
         self.assertTrue(self.events.reports.empty())
@@ -328,7 +334,7 @@ class TestModes(unittest.TestCase):
         )
         self.events.scans.request.assert_not_called()
         self.assertGreater(int(self.jpeg("car")[54, 120, 1]), 155)
-        saved = self.processor.event_sender.publish.call_args.args[0][-1]
+        saved = self.processor.event_sender.publish.call_args.args[0][4]
         self.assertEqual(saved["draw"]["boxes"][0]["label"], "car")
 
     def test_precision_or_and_deduplication(self):
@@ -384,7 +390,9 @@ class TestModes(unittest.TestCase):
     def test_assist_worker_does_not_create_other_labels(self):
         self.build(settings("hybrid", "assist"))
         self.processor.stop_event = threading.Event()
-        self.processor.detection_queue = Mock()
+        self.processor.detection_queues = {
+            model.scene: Mock() for model in self.config.models
+        }
         with patch("frigate.object_detection.base.RemoteObjectDetector") as factory:
             detector = factory.return_value
             detector.detect.return_value = [("car", 0.95, (0.1, 0.1, 0.4, 0.6))]
@@ -394,6 +402,12 @@ class TestModes(unittest.TestCase):
                 self.assertTrue(scan.done.wait(3))
                 self.events.poll()
                 detector.detect.assert_called_once()
+                model = self.config.model_for_camera("door")
+                self.assertIs(
+                    factory.call_args.args[2],
+                    self.processor.detection_queues[model.scene],
+                )
+                self.assertIs(factory.call_args.args[3], model)
                 self.assertNotIn(("door", "car"), self.events.active)
                 np.testing.assert_allclose(self.jpeg(), 120, atol=2)
             finally:
@@ -410,13 +424,21 @@ class TestModes(unittest.TestCase):
             ("car", 0.9, (0.1, 0.1, 0.5, 0.5)),
         ]
         results = infer(
-            np.full((360, 640, 3), 120, np.uint8), camera, self.config.model, detector
+            np.full((360, 640, 3), 120, np.uint8),
+            camera,
+            self.config.model_for_camera("door"),
+            detector,
         )
         self.assertEqual(set(results), {"car"})
         self.assertAlmostEqual(results["car"][3], 320 / 360)
         self.assertEqual(
             detector.detect.call_args.args[0].shape,
-            (1, self.config.model.height, self.config.model.width, 3),
+            (
+                1,
+                self.config.model_for_camera("door").height,
+                self.config.model_for_camera("door").width,
+                3,
+            ),
         )
 
 

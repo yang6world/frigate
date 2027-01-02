@@ -62,6 +62,21 @@ class TestLiveOnly(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(players)
         probe.assert_not_called()
 
+    @patch("frigate.config.config.stream_info_retriever.get_stream_info")
+    def test_on_demand_accepts_ordered_transcodes_without_probing(self, probe):
+        yaml = CONFIG.replace(
+            "streams: {Main: robot_hd}",
+            "streams: {Low: robot_transcode_360p, Main: robot_hd}, "
+            "transcode: {enabled: true, qualities: [{height: 360, bitrate: 400}]}",
+        )
+        camera = FrigateConfig.parse_yaml(yaml).cameras["robot"]
+        self.assertEqual(
+            list(camera.live.streams.values()), ["robot_transcode_360p", "robot_hd"]
+        )
+        self.assertEqual(camera.live.transcode.source, "robot_hd")
+        self.assertFalse(camera.ffmpeg_cmds)
+        probe.assert_not_called()
+
     def test_stream_and_input_validation(self):
         with self.assertRaisesRegex(ValidationError, "requires go2rtc"):
             FrigateConfig.parse_yaml(CONFIG.replace("Main: robot_hd", "Main: missing"))
@@ -111,9 +126,10 @@ class TestLiveOnly(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(image.shape[:2], (180, 320))
         request.app.detected_frames_processor.get_current_frame.assert_not_called()
 
+    @patch("frigate.app.create_detection_input_shm")
     @patch("frigate.app.ObjectDetectProcess")
     @patch("frigate.app.UntrackedSharedMemory")
-    def test_shared_detector_only_allocates_model_inputs(self, shm, process):
+    def test_shared_detector_only_allocates_model_inputs(self, shm, process, input_shm):
         config = FrigateConfig.parse_yaml(
             CONFIG
             + "".join(
@@ -126,14 +142,20 @@ class TestLiveOnly(unittest.IsolatedAsyncioTestCase):
         app.config_holder = Mock(config=config)
         app.detectors = {}
         app.detection_shms = []
-        app.detection_queue = Mock()
+        app.detection_queues = {model.scene: Mock() for model in config.models}
         app.stop_event = Mock()
         app.start_detectors()
-        self.assertEqual(process.call_count, len(config.detectors))
+        self.assertEqual(
+            process.call_count,
+            sum(len(config.devices_for_model(model)) for model in config.models),
+        )
+        self.assertEqual(
+            {c.args[0] for c in input_shm.call_args_list}, {"model", "hybrid"}
+        )
         self.assertEqual(process.call_args.args[2], ["model", "hybrid"])
         self.assertEqual(
             {c.kwargs["name"] for c in shm.call_args_list},
-            {"model", "out-model", "hybrid", "out-hybrid"},
+            {"out-model", "out-hybrid"},
         )
         maintainer = CameraMaintainer.__new__(CameraMaintainer)
         camera = config.cameras["camera"]

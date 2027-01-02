@@ -52,7 +52,6 @@ class TrackingControl:
                 return
             camera.onvif.autotracking.enabled = True
             camera.camera_events._tracking_ready = True
-            self.metrics[name].autotracker_enabled.value = True
             self.tracker.dispatcher.publish_autotracker_state(name, "ON")
         except Exception:
             logger.exception("Failed to initialize native tracking for %s", name)
@@ -157,11 +156,9 @@ class TrackingControl:
         camera.camera_events._tracking_ready = False
         camera.onvif.autotracking.enabled = False
         metrics = self.metrics[name]
-        metrics.autotracker_enabled.value = False
         metrics.start_time.value = 0
         metrics.stop_time.value = metrics.frame_time.value
         metrics.motor_stopped.set()
-        metrics.tracking_active.clear()
         if self.tracker is not None:
             self.tracker.autotracker_init[name] = False
             self.tracker.calibrating[name] = False

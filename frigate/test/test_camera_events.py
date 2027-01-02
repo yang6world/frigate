@@ -2,6 +2,7 @@
 
 import json
 import tempfile
+import threading
 import unittest
 from collections import defaultdict
 from pathlib import Path
@@ -193,6 +194,7 @@ class TestLifecycle(unittest.TestCase):
         processor = self.processor
         processor.config = self.config
         processor.camera_states = {}
+        processor.camera_states_lock = threading.Lock()
         processor.camera_activity = {}
         processor.ongoing_manual_events = {}
         processor.event_sender = Mock()
@@ -204,7 +206,9 @@ class TestLifecycle(unittest.TestCase):
         processor.frame_manager = Mock()
         processor.ptz_autotracker_thread = Mock()
         with patch("frigate.camera.activity_manager.CameraConfigUpdateSubscriber"):
-            manager = CameraActivityManager(self.config, self.publish)
+            manager = CameraActivityManager(
+                self.config, self.publish, lambda: self.config
+            )
         manager.config_subscriber.check_for_updates.return_value = {}
         processor.requestor.send_data.side_effect = lambda _, data: (
             manager.update_activity(dict(data))
@@ -213,6 +217,7 @@ class TestLifecycle(unittest.TestCase):
         with patch("frigate.track.object_processing.CameraState") as create:
             state = create.return_value
             state.current_frame_time = 1
+            state.save_manual_event_image.return_value = True
             state.get_current_frame.return_value = np.full((360, 640, 3), 120, np.uint8)
             state.callbacks = defaultdict(list)
             state.on.side_effect = lambda name, callback: state.callbacks[name].append(
@@ -261,7 +266,20 @@ class TestLifecycle(unittest.TestCase):
         camera = self.config.cameras["door"]
         camera.detect.enabled = False
         camera.mqtt.height = 180
-        payload = (100, "door", "person", "manual", True, None, None, 5, "api", {}, 0)
+        payload = (
+            100,
+            "door",
+            "person",
+            "manual",
+            True,
+            None,
+            None,
+            5,
+            "api",
+            {},
+            0,
+            None,
+        )
         topic = "door/person/snapshot"
         with tempfile.TemporaryDirectory() as directory:
             with patch("frigate.const.CLIPS_DIR", directory):
@@ -352,6 +370,7 @@ class TestLifecycle(unittest.TestCase):
         maintainer.stop_event = Mock()
         maintainer.stop_event.is_set.side_effect = lambda: not messages
         maintainer.active_review_segments = {}
+        maintainer.recent_classification_state_changes = {}
         maintainer.indefinite_events = {}
         maintainer.requestor = Mock()
         maintainer.review_publisher = Mock()
@@ -428,6 +447,20 @@ class TestLifecycle(unittest.TestCase):
             json.loads(self.published("events")[0])["after"]["has_snapshot"]
         )
 
+    def test_failed_snapshot_write_preserves_alarm_without_snapshot(self):
+        self.build()
+        self.processor.camera_states[
+            "door"
+        ].save_manual_event_image.return_value = False
+        self.send("line", "person", True)
+        self.assertFalse(self.published("door/person/snapshot"))
+        self.assertFalse(
+            json.loads(self.published("events")[0])["after"]["has_snapshot"]
+        )
+        data = self.processor.event_sender.publish.call_args.args[0][4]
+        self.assertFalse(data["has_snapshot"])
+        self.assertIsNone(data["path_data"])
+
     def test_full_snapshot_thumbnail_and_review(self):
         self.build("{source: yi_mqtt, topic_prefix: room, motion_as_person: true}")
         db = SqliteDatabase(":memory:")
@@ -457,7 +490,7 @@ class TestLifecycle(unittest.TestCase):
             self.send("yi", "motion", False)
             processor = EventProcessor.__new__(EventProcessor)
             for call in self.processor.event_sender.publish.call_args_list:
-                _, kind, _, _, data = call.args[0]
+                _, kind, _, _, data, _ = call.args[0]
                 processor.handle_external_detection(kind, data)
                 event = Event.get_by_id(data["id"])
                 self.assertEqual(event.end_time is None, kind == "start")
@@ -513,7 +546,7 @@ class TestLifecycle(unittest.TestCase):
                 self.assertNotIn("derived_from", entries[1])
                 starts = self.processor.event_sender.publish.call_args_list[:2]
                 self.assertEqual(
-                    starts[0].args[0][-1]["type"], starts[1].args[0][-1]["type"]
+                    starts[0].args[0][4]["type"], starts[1].args[0][4]["type"]
                 )
                 self.assertEqual(
                     self.processor.camera_states[
@@ -589,7 +622,7 @@ class TestLifecycle(unittest.TestCase):
             json.loads(self.published("events")[0])["after"]["has_snapshot"]
         )
         self.assertFalse(
-            self.processor.event_sender.publish.call_args.args[0][-1]["has_snapshot"]
+            self.processor.event_sender.publish.call_args.args[0][4]["has_snapshot"]
         )
 
     def test_yi_offline_grace_expires(self):
